@@ -265,7 +265,7 @@ class _Page(QWidget):
             if line["yours"]:
                 return _AMBER
 
-            return _LOSS if chart_lines.role(line, plan["price"]) == "high" else _GAIN
+            return _LOSS if (line.get("role") or chart_lines.role(line, plan["price"])) == "high" else _GAIN
 
         # Every line the words name: support, resistance, and each plan's own line.
         named = {plan.get("support"), plan.get("resistance")} | {plan[side]["line"] for side in ("buy", "sell")

@@ -162,6 +162,20 @@ check(chart_lines.name(ceiling, 3700.93) == "SUPPORT (was resistance)" and chart
       "a ceiling price has closed over and sits on is support now, and says what it was (gold, 10 Dec 2026)")
 check(chart_lines.name(floor, 3700.0) == "SUPPORT" and chart_lines.name(floor, 3640.0) == "RESISTANCE (was support)",
       "a floor below the price is support; broken, it is resistance and says what it was")
+check(chart_lines.name(ceiling, 3695.48, closes=[3650.0, 3722.61], buffer=3.0) == "SUPPORT (was resistance)",
+      "price 2 under a broken ceiling with the last close above it: still support, being tested")
+check(chart_lines.name(ceiling, 3695.48, closes=[3722.61, 3695.0], buffer=3.0) == "SUPPORT (was resistance)",
+      "a close under it, but within the buffer: still support")
+check(chart_lines.name(ceiling, 3690.0, closes=[3722.61, 3693.9], buffer=3.0) == "RESISTANCE",
+      "a close more than the buffer under it: broken, resistance again")
+check(chart_lines.name(dict(ceiling, role="low"), 3600.0) == "SUPPORT (was resistance)",
+      "a line's own role, where given, is used as it is")
+from actions import signal_desk  # noqa: E402
+
+desk = {"price": 3695.48, "decimals": 2, "resistance": 3697.177, "resistance_role": "low"}
+check(signal_desk.label_for(desk, "resistance", 3697.177) == "support (was resistance) 3,697.18"
+      and signal_desk.label_for(dict(desk, resistance_role="high"), "resistance", 3697.177) == "resistance 3,697.18",
+      "the Signal Desk names a line by its job now, settled by a close, not by the price's last tick")
 check(chart_lines.name({"price": 3750.0, "kind": None, "yours": True}, 3700.0) == "yours",
       "your own lines keep their own name")
 

@@ -14,9 +14,10 @@ Shared by the trade plan (actions/trade_plan.py), the gold backtest and the gold
                 Your own lines are lines whatever the chart says, and keep their own price.
     a zone      for the gold trader's room rule: every level price turned at twice or more, old or new,
                 since any of them can stop a trade short (zones()).
-    its job     where the price is now decides it, as a trader reads a chart: a line above the price is
-                resistance, below it support, whatever peaks made it -- a ceiling price has closed over
-                and sits on is support now (role(), name()).
+    its job     the last close that settled it decides it, as a trader reads a break: a close past
+                the line by more than a buffer above makes it support, below it resistance, whatever
+                peaks made it -- a ceiling price has closed over is support, and stays so while price
+                only pokes back under it (role(), name()).
     room        how far a trade can go before the first line in its way, less a [buffer] -- price
                 often turns just short of a line, so a target is not asked to touch it
 
@@ -180,20 +181,35 @@ def latest(lines, kind):
     return max((line for line in lines if line.get("kind") == kind), key=lambda line: line["last"], default=None)
 
 
-def role(line, price):
-    """The job [line] does now, by where [price] is: "high" (resistance) above the price, "low" (support)
-    below it, whatever peaks it was made of -- a ceiling price has closed over and sits on is support."""
-    return "high" if line["price"] > price else "low"
+def role(line, price, closes=(), buffer=0.0):
+    """The job [line] does now: "high" (resistance) or "low" (support), whatever peaks it was made of.
+
+    Set by the last close that settled it, as a trader reads a break: the most recent of [closes] more than
+    [buffer] beyond the line -- above it makes the line support, below it resistance. A price that only
+    pokes through, or a close within [buffer], changes nothing: the line is being tested, not broken.
+    Gold's 3,697 ceiling, broken upward on 3 December 2026, was support with price 2 under it on 10
+    December -- read from the price alone it flipped to resistance on the first wick, a break with no
+    close. With no close settling it, where [price] is: resistance above it, support below."""
+    level = line["price"]
+
+    for close in reversed(closes):
+        if close > level + buffer:
+            return "low"
+
+        if close < level - buffer:
+            return "high"
+
+    return "high" if level > price else "low"
 
 
-def name(line, price):
-    """What a chart calls [line] with the price at [price]: its job now, and what it was if price has
-    broken it -- "SUPPORT (was resistance)" for gold's 3,697 ceiling with price on it from above
-    (10 December 2026), where "RESISTANCE (broken)" read as a line still overhead. "yours" for your own."""
+def name(line, price, closes=(), buffer=0.0):
+    """What a chart calls [line]: its job now (role()), and what it was if a close has broken it --
+    "SUPPORT (was resistance)" for a ceiling price closed over. A line's own "role", where given, is used
+    as it is. "yours" for your own lines."""
     if line.get("yours"):
         return "yours"
 
-    now = role(line, price)
+    now = line.get("role") or role(line, price, closes, buffer)
     called = "RESISTANCE" if now == "high" else "SUPPORT"
 
     if (line.get("kind") or now) == now:

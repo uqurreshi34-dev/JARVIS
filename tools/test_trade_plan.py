@@ -118,7 +118,7 @@ with open(ROOT / "tools" / "fixtures" / "silver-4h-2026-10-08.csv", encoding="ut
 
 argent = tp.plan(silver, silver[-1][4], chosen, {"name": "Silver", "instrument": "XAG_USD", "decimals": 5})
 check(abs(argent["support"] - 60.118) < 0.01 and abs(argent["resistance"] - 61.956) < 0.01
-      and "has broken below its support at 60.11775: that line is resistance now" in argent["headline"] and argent["sell"] is None
+      and "resistance 60.11775 (was support) is above" in argent["headline"] and argent["sell"] is None
       and "no line below the price" in argent["headline"],
       f"silver: the broken range floor is still drawn as the support it was, and said so ({argent['headline'][:90]})")
 
@@ -131,7 +131,7 @@ with open(ROOT / "tools" / "fixtures" / "platinum-4h-2026-10-08.csv", encoding="
 
 metal = tp.plan(platinum, platinum[-1][4], chosen, {"name": "Platinum", "instrument": "XPT_USD", "decimals": 3})
 check(abs(metal["resistance"] - 1731.1) < 1 and abs(metal["support"] - 1667.7) < 1
-      and "has broken below its support" in metal["headline"] and metal["sell"] is None
+      and "(was support) is above" in metal["headline"] and metal["sell"] is None
       and metal["buy"]["line"] == metal["support"] and metal["buy"]["target"] < metal["resistance"],
       f"platinum: support and resistance where the highs and lows pair, the buy aiming short of resistance"
       f" ({metal['headline'][:90]})")
@@ -262,9 +262,17 @@ failed = base + [(4050, 4062, 4048, 4060), (4060, ceiling + 6, 4058, ceiling + 4
 check(tp.plan(made(failed), 4072, chosen, GOLD)["buy"]["stage"] == "break", "a break that closed back inside is no break")
 
 top = tp.plan(made(broken), ceiling + 18, chosen, GOLD)
-check(f"has broken above its resistance at {ceiling:,.2f}: that line is support now" in top["headline"]
-      and top["resistance"] == ceiling,
-      "above the resistance: said that it has broken it and that it is support now, the line still drawn")
+check(f"support {ceiling:,.2f} (was resistance) is below" in top["headline"] and top["resistance"] == ceiling,
+      "above the resistance: called the support it is now, and what it was, the line still drawn")
+
+# Gold, 10 December 2026: price slipped 2 under the 3,697 ceiling it broke on 3 December, with no close
+# under it. A wick through is a test of that support, not a break: still support, and said so.
+settle = chosen["break_buffer_atr"] * top["atr"]
+dip = tp.plan(made(broken), ceiling - settle / 2, chosen, GOLD)
+dipped = next(line for line in dip["levels"] if line["price"] == ceiling)
+check(dipped["role"] == "low" and "(was resistance), but no 4-hour candle has closed more than" in dip["headline"]
+      and "support being tested, not broken" in dip["headline"],
+      f"price poking under a broken ceiling with no close under it: still support, being tested ({dip['headline'][:120]})")
 
 # The same rules on a market priced in single figures: lines, figures and words to its own decimals.
 gas_rows = [(o / 1000, h / 1000, l / 1000, c / 1000) for o, h, l, c in zigzag(low=3010, high=3090, wick=2)]
@@ -291,7 +299,7 @@ plans.append(tp.plan(real, real[-1][4], chosen, GOLD))
 check(all(named_lines_drawn(found) for found in plans),
       "every line the words name is drawn, and the support and resistance named are the ones drawn")
 check(plans[0]["resistance"] == plans[0]["buy"]["line"] and plans[0]["buy"]["stage"] == "retest"
-      and "has broken above its resistance" in plans[0]["headline"],
+      and "(was resistance) is below" in plans[0]["headline"],
       "a resistance broken upward and awaiting its retest is said to be broken, and the plan waits on that line")
 
 # ---- reading OANDA ------------------------------------------------------------------------------

@@ -230,6 +230,11 @@ def label_for(found, kind, value):
     """
     price = found["price"]
     text = f"{value:,.{found['decimals']}f}"
+    role = found.get(f"{kind}_role")
+
+    # By its job now, where the plan has settled it by a close: a broken ceiling is support, said so.
+    if role is not None and role != ("low" if kind == "support" else "high"):
+        return (f"support (was resistance) {text}" if role == "low" else f"resistance (was support) {text}")
 
     if kind == "resistance" and price > value:
         return f"broken resistance {text}"

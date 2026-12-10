@@ -67,6 +67,13 @@ check(reached["pushed"]["signal"] == "pushed back" and reached["won"]["signal"] 
       " on it testing; nowhere near, nothing")
 check(reached["capped"]["kind"] == "resistance" and reached["capped"]["signal"] == "bounce",
       "at resistance, the mirror: closing red back below it, the upper wick the longer, is the bounce")
+# Gold, 10 December 2026: the resistance a close broke upward is support now, so price coming back down
+# to it from above is price reaching support -- buyers' ground -- not resistance.
+flipped = dict(found((R + 1.0, R + 6.0, R - 8.0, R + 5.0)), resistance_role="low")
+flipped_hit = line_watch.hit(flipped)
+check(flipped_hit["kind"] == "support" and flipped_hit["signal"] == "bounce"
+      and line_watch.words(flipped, flipped_hit).startswith("Gold has reached support at 4,223"),
+      "a broken ceiling price comes back down to is reached as support, and its bounce is the buyers'")
 check(abs(reached["won"]["stop"] - (S - 8.0 - 8.0)) < 1e-9 and abs(reached["capped"]["stop"] - (R + 9.0 + 8.0)) < 1e-9,
       "the stop sits beyond the wick by the plan's stop_atr of the fifteen-minute ATR: room for the noise")
 

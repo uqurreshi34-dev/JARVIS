@@ -60,8 +60,14 @@ def hit(found):
     touch = gold_strategy.BOUNCE_TOUCH_ATR * found["atr"]
     atr = entry.get("atr") or found["atr"]
     room = found["settings"]["stop_atr"] * atr
-    reached = [(kind, line) for kind, line in (("support", found.get("support")),
-                                               ("resistance", found.get("resistance")))
+    # Each line by its job now: a ceiling a close broke is support, so price coming back down to it is
+    # price reaching support, not resistance (gold's 3,697, 10 December 2026).
+    def job(name):
+        role = found.get(f"{name}_role")
+        return name if role is None else ("support" if role == "low" else "resistance")
+
+    reached = [(job(name), line) for name, line in (("support", found.get("support")),
+                                                    ("resistance", found.get("resistance")))
                if line is not None and low <= line + touch and high >= line - touch]
 
     if not reached:

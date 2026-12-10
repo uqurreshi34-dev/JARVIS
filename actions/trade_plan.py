@@ -49,7 +49,7 @@ Settings in trade-plan.json in the JARVIS folder:
     granularity, utc_candles, mid_prices, candles, shown_candles, swing_strength, merge_atr, min_touches, peak_atr,
     peak_candles, lookback_candles,
     stop_atr, target_buffer_atr, min_reward, fallback_reward, retest_candles,
-    touch_atr, rsi_high, rsi_low
+    touch_atr, rsi_high, rsi_low, break_buffer_atr
 """
 
 import json
@@ -128,6 +128,10 @@ DEFAULTS = {
     "retest_candles": 6,
     # Within this many ATRs of the line counts as reaching it.
     "touch_atr": 0.3,
+    # A line changes its job -- support to resistance, or back -- only when a candle closes more than this
+    # many of the line chart's ATRs past it; a wick through, or a close nearer, is a test, not a break. On
+    # gold's four-hour chart (ATR about 50) 0.06 is 3 points, the break buffer gold is traded by.
+    "break_buffer_atr": 0.06,
     # RSI above this is overbought, below rsi_low oversold.
     "rsi_high": 70,
     "rsi_low": 30,
@@ -459,6 +463,15 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
                                if at is not None else None
                                for kind, at in (("low", named[0]), ("high", named[1])))
 
+    # Each line's job now, settled by the last close past it by more than the buffer (chart_lines.role).
+    settle = chosen["break_buffer_atr"] * (line_atr or atr)
+    closes = [candle[4] for candle in candles]
+
+    def with_role(line):
+        return dict(line, role=chart_lines.role(line, price, closes, settle)) if line else None
+
+    lines = [with_role(line) for line in lines]
+    support, resistance = with_role(support), with_role(resistance)
     named = [line for line in (support, resistance) if line]
 
     plans = {}
@@ -486,7 +499,7 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
             else:
                 plans[side + "_passed"] = passed
 
-    verdict, headline = _verdict(plans, price, support, resistance, chosen, market)
+    verdict, headline = _verdict(plans, price, support, resistance, chosen, market, settle)
     step = timedelta(seconds=GRANULARITY_SECONDS[chosen["granularity"]])
     next_close = candles[-1][0] + 2 * step
     shown = candles[-chosen["shown_candles"]:]
@@ -509,6 +522,11 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
         "rsis": [round(value, 1) if value is not None else None for value in rsis[first_shown:]],
         "levels": [dict(line, last=max(-1, line["last"] - first_shown)) for line in lines],
         "support": support["price"] if support else None, "resistance": resistance["price"] if resistance else None,
+        # Each one's job now, "low" (support) or "high" (resistance), settled by the last close past it: the
+        # support above can be a broken one, now resistance, and the resistance below a broken ceiling, now
+        # support -- what alerts and labels call them.
+        "support_role": support["role"] if support else None,
+        "resistance_role": resistance["role"] if resistance else None,
         "buy": plans["buy"], "sell": plans["sell"],
         "buy_passed": plans.get("buy_passed"), "sell_passed": plans.get("sell_passed"),
         "verdict": verdict, "headline": headline,
@@ -565,7 +583,51 @@ def _stage_words(side_plan_, timeframe=""):
     return f"the next break: the last setup at {line} has passed"
 
 
-def _verdict(plans, price, support, resistance, chosen, market):
+def _where(name, price, named, timeframe, settle, d):
+    """Where the price stands against the [named] lines, each called by its job now (chart_lines.role):
+    a ceiling a close broke is support, and price poking under it with no close [settle] past it is a test
+    of that support, not a break -- as gold under its 3,697 support on 10 December 2026."""
+    if not named:
+        return f"{name} is at {price:,.{d}f}; no two recent highs or lows line up, so there are no lines to trade."
+
+    jobs = {line.get("role") for line in named}
+    low = next((line for line in named if line.get("role") == "low" and line["price"] < price), None)
+    high = next((line for line in named if line.get("role") == "high" and line["price"] > price), None)
+
+    def called(line, job):
+        was = "" if line.get("kind") in (None, line.get("role")) else (
+            " (was resistance)" if job == "support" else " (was support)")
+        return f"{job} {line['price']:,.{d}f}{was}"
+
+    if low and high and len(named) == 2:
+        return f"{name} is between {called(low, 'support')} and {called(high, 'resistance')}."
+
+    said = []
+
+    for line in sorted(named, key=lambda line: -line["price"]):
+        job = "resistance" if line.get("role", line.get("kind")) == "high" else "support"
+        above = price > line["price"]
+
+        if job == "support" and not above:
+            said.append(f"{name} is just under its {called(line, job)}, but no {timeframe} candle has closed more"
+                        f" than {settle:,.{d}f} below it: support being tested, not broken")
+        elif job == "resistance" and above:
+            said.append(f"{name} is just over its {called(line, job)}, but no {timeframe} candle has closed more"
+                        f" than {settle:,.{d}f} above it: resistance being tested, not broken")
+        else:
+            said.append(f"{called(line, job)} is {'below' if above else 'above'}")
+
+    missing = ("; no resistance: no two recent highs line up" if "high" not in jobs else
+               "; no support: no two recent lows line up" if "low" not in jobs else "")
+    first, rest = said[0], said[1:]
+
+    if not first.startswith(name):
+        first = f"{name} is at {price:,.{d}f}: {first}"
+
+    return "; ".join([first] + rest) + missing + "."
+
+
+def _verdict(plans, price, support, resistance, chosen, market, settle=0.0):
     d = market["decimals"]
 
     for side in ("buy", "sell"):
@@ -591,31 +653,9 @@ def _verdict(plans, price, support, resistance, chosen, market):
                       f" {found['stop']:,.{d}f}, target {found['target']:,.{d}f}, {found['ratio']:.2f} : 1.")
 
     name = market["name"]
-    s_text = f"{support['price']:,.{d}f}" if support else None
-    r_text = f"{resistance['price']:,.{d}f}" if resistance else None
-
-    if support and resistance and support["price"] < price < resistance["price"]:
-        where = f"{name} is between support {s_text} and resistance {r_text}."
-    # A line's job is set by where the price is now, as a trader reads it: a support price has closed
-    # under is resistance from then on, and a resistance price has closed over is support. Named by what
-    # it was made of, gold's broken 3,697 ceiling was still called resistance with price sitting on it from
-    # above (10 December 2026), and read as nothing to buy.
-    elif support and price < support["price"]:
-        where = f"{name} has broken below its support at {s_text}: that line is resistance now" + (
-            f", with resistance at {r_text} above that." if resistance and resistance["price"] > support["price"]
-            else ".")
-    elif resistance and price > resistance["price"]:
-        where = f"{name} has broken above its resistance at {r_text}: that line is support now" + (
-            f", with support at {s_text} below that." if support and support["price"] < resistance["price"]
-            else ".")
-    elif support:
-        where = f"{name} is above support {s_text}; no resistance: no two recent highs line up."
-    elif resistance:
-        where = f"{name} is below resistance {r_text}; no support: no two recent lows line up."
-    else:
-        where = f"{name} is at {price:,.{d}f}; no two recent highs or lows line up, so there are no lines to trade."
-
     timeframe = GRANULARITY_WORDS.get(chosen["granularity"], "")
+    where = _where(name, price, [line for line in (support, resistance) if line], timeframe, settle, d)
+
     waits = [f"{side.title()} plan: wait for {_waiting_for(plans[side], timeframe)}." if plans[side] else
              f"{side.title()} plan: none -- no line {'above' if side == 'buy' else 'below'} the price to break"
              + _gone_words(plans.get(side + "_passed"), side, d) + "."
