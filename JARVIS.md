@@ -2716,7 +2716,13 @@ confirmation at 3,697 (retest of the 3 Dec break, its first return)"). A
 support price never broke is a bounce, not a retest, and is not traded.
 The figures: entry at the confirmation's close; stop `stop_atr` (1) ATR
 beyond the retest's wick; target `target_buffer_atr` (0.2) ATR short of the
-next line or look-left level, or `fallback_reward` (3) R with none in the way.
+next line or look-left level, or `fallback_reward` (3) R with none in the way
+-- with `target_mode` "level". The default, `target_mode` "reward", is always
+`fallback_reward` (3) times the risk, with every line and look-left level
+between entry and target named as a warning ("on the way price stalled at
+3,727 (4-hour), 3,792: watch there"), on both pages. A candle counts as
+reaching a line only if its range reaches it, so candles wholly under a
+support are no visit to it.
 Look left: every level price turned at twice or more (`zone_peak_atr`, 1 ATR,
 so shelves and stalls count, not only the big swings lines need) is a target
 and a blocker, never a line to trade; the fifteen-minute page uses the

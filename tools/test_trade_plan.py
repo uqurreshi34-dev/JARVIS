@@ -77,6 +77,10 @@ def zigzag(count=100, low=4010.0, high=4090.0, period=10, wick=2.0):
 chosen = tp.settings()
 check(os.path.exists(os.path.join(folder, tp.SETTINGS_NAME)) and folder_organizer.is_protected(tp.SETTINGS_NAME),
       "the settings are written the first time, and never tidied away")
+check(chosen["target_mode"] == "reward", "the target is three times the risk by default, levels on the way as warnings")
+defaults = chosen
+# Most checks here are of the target short of the next line ("level"); the default 1:3 is checked on its own.
+chosen = dict(chosen, target_mode="level")
 
 # ---- the lines -------------------------------------------------------------------------------
 
@@ -400,6 +404,40 @@ check(len(dec["zones"]) <= 4 and sum(zone["price"] > 3686.5 for zone in dec["zon
       "the panel gets the nearest two look-left levels each side of the price, no more")
 check(tp.plan(december, 3686.5, dict(chosen, zone_peak_atr=50), GOLD)["buy"]["target"] > 4000,
       "with look-left switched off (a high bar), the target is the far line again: the zones made the difference")
+# The default, Umer's choice: three times the risk, with every line and level on the way named as a warning --
+# price stalled there before, so watch it there.
+three = tp.plan(december, 3686.5, defaults, GOLD)["buy"]
+check(three["ratio"] == 3.0 and three["worth"] and abs(three["target"] - (three["entry"] + 3 * three["risk"])) < 0.02
+      and "on the way, price stalled at 3,727.17 (4-hour), 3,791.62 (4-hour)" in three["target_working"],
+      f"target three times the risk, the 9 Dec lows and the ceiling above named on the way ({three['target_working']})")
+check([round(stall["price"]) for stall in three["stalls"]] == [3727, 3792, 3843],
+      f"the warnings are the levels between entry and target, nearest first ({three['stalls']})")
+three_said = tp.plan(december, 3686.5, defaults, GOLD)["headline"]
+check("target 3,848.04; on the way price stalled at 3,727.17 (4-hour)" in three_said and "watch there" in three_said
+      and "not worth" not in three_said, f"and the words say so ({three_said[-200:]})")
+ready3 = tp.plan(made(confirmed), ceiling + 12, dict(defaults, rsi_high=99, rsi_low=1, your_levels={"XAU_USD": [ceiling + 20.0]}),
+                 GOLD)
+check(ready3["verdict"] == "buy" and "On the way price stalled at" in ready3["headline"]
+      and abs(ready3["buy"]["target"] - (ready3["buy"]["entry"] + 3 * ready3["buy"]["risk"])) < 0.02,
+      f"a confirmed setup with a line just above: still 1:3, the line a warning, not a skip ({ready3['headline']})")
+sold3 = tp.plan(made(flip), 2 * 4050 - (ceiling - 1), defaults, GOLD)["sell"]
+check(abs(sold3["target"] - (sold3["entry"] - 3 * sold3["risk"])) < 0.02 and sold3["target"] < sold3["entry"],
+      "selling: three times the risk below the entry, the mirror image")
+# Fifteen-minute candles lying wholly under the four-hour support are not visits to it: no retest invented,
+# confirmed and passed, and no buy sent to 4,141 (gold, 10 December 2026, 21:30).
+slide = [(START + timedelta(days=100, minutes=15 * index), 3740 - 3.5 * index, 3741 - 3.5 * index,
+          3736 - 3.5 * index, 3737 - 3.5 * index) for index in range(12)]
+slide += [(slide[-1][0] + timedelta(minutes=15), 3700, 3701, 3695, 3700.5),
+          (slide[-1][0] + timedelta(minutes=30), 3700.5, 3702, 3696, 3698)]
+slide += [(slide[-1][0] + timedelta(minutes=15 * (step + 1)), 3690 - 2 * step, 3690.5 - 2 * step, 3687.5 - 2 * step,
+           3688 - 2 * step) for step in range(10)]
+under = [(START + timedelta(days=99, minutes=15 * index), 3745, 3747, 3743, 3745) for index in range(30)] + slide
+slid = tp.plan(under, 3670.0, dict(defaults, granularity="M15"), GOLD, lines=dec["levels"], line_atr=dec["atr"],
+               lines_from="4-hour", named=(dec["support"], dec["resistance"]), zones=dec["look_left"])
+check(slid["buy"] and slid["buy"]["stage"] == "break" and abs(slid["buy"]["line"] - 3697.18) < 0.1
+      and "4,141" not in slid["headline"] and not slid.get("buy_passed"),
+      f"candles all under the line are no visit to it: wait for a close back above 3,697 ({slid['headline'][-140:]})")
+
 # On the fifteen-minute page the four-hour levels come along, and its own shelves count too.
 dec15 = [(START + timedelta(days=100, minutes=15 * index), 3690 + 4 * (index % 8 < 4), 3698 + 4 * (index % 8 < 4),
           3686 + 4 * (index % 8 < 4), 3692 + 4 * (index % 8 < 4)) for index in range(60)]

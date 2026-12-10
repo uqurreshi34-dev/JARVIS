@@ -129,6 +129,10 @@ DEFAULTS = {
     # lines need (peak_atr). Gold, 10 December 2026: the buy at 3,697 aimed at 4,131, past the 9 December
     # lows (3,718, 3,737) and the 3,778-3,801 ceiling a trader sees at once.
     "zone_peak_atr": 1.0,
+    # How the target is set. "reward": [fallback_reward] times the risk, always, with every line and look-left
+    # level on the way named as a warning -- price stalled there before, so watch it there (Umer's choice, 10
+    # December 2026). "level": short of the first line or level in the way, as a trader takes profit there.
+    "target_mode": "reward",
     # Under this reward : risk, the plan says skip.
     "min_reward": 2.0,
     # With no line in the way, the target is this many times the risk.
@@ -204,6 +208,8 @@ def settings():
                             for spoken, instrument in given.items()
                             if isinstance(instrument, str) and _INSTRUMENT.match(instrument) and str(spoken).strip()}
             chosen[name] = chosen[name] or dict(default)
+        elif name == "target_mode":
+            chosen[name] = value if value in ("reward", "level") else default
         elif name in ("utc_candles", "mid_prices"):
             chosen[name] = value if isinstance(value, bool) else default
         elif name in ("alert_markets", "signal_markets"):
@@ -292,8 +298,10 @@ def _settled_break_of(candles, line, side, settle):
 
 
 def _reaches(candle, line, side, touch):
-    """Whether [candle]'s wick came back to within [touch] of [line]: its low for a buy, its high for a sell."""
-    return candle[3] <= line + touch if side == "buy" else candle[2] >= line - touch
+    """Whether [candle] came to within [touch] of [line]: its range reaches the line. Lying wholly on the far
+    side is not reaching it -- fifteen-minute candles all under gold's 3,697 support on 10 December 2026 were
+    taken for a visit to it, a retest that confirmed and passed, and the plan sent the buy to 4,141."""
+    return candle[3] <= line + touch and candle[2] >= line - touch
 
 
 def _return_to(candles, line, side, price, touch, settle):
@@ -440,7 +448,19 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
            + (f" on the {following['from']} chart" if following.get("from") else "") + ")"
            if following and following.get("zone") else "")
 
-    if following and not _beyond(following["price"] - sign * buffer, entry, side):
+    # Every line and level between the entry and a [fallback_reward] target: where price stalled before.
+    reach = entry + sign * chosen["fallback_reward"] * risk
+    stalls = sorted((other for other in ahead if not _beyond(other["price"], reach, side)),
+                    key=lambda other: abs(other["price"] - entry))
+
+    if chosen["target_mode"] == "reward":
+        target = reach
+        on_way = _stall_words(stalls, d)
+        target_working = (f"{chosen['fallback_reward']:g} times the risk, {entry:,.{d}f}"
+                          f" {'+' if side == 'buy' else '-'} {chosen['fallback_reward']:g} x {risk:,.{d}f}"
+                          f" = {target:,.{d}f}" + (f"; on the way, price stalled at {on_way}: watch there"
+                                                  if on_way else "; nothing on the way"))
+    elif following and not _beyond(following["price"] - sign * buffer, entry, side):
         target = entry
         target_working = (f"no room: the next {kind}, {following['price']:,.{d}f}{why}, is within"
                           f" {chosen['target_buffer_atr']:g} ATR ({buffer:,.{d}f}) of the entry, {entry:,.{d}f}")
@@ -478,11 +498,20 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
         "ratio_working": f"({abs(target - entry):,.{d}f}) / ({risk:,.{d}f}) = {ratio:.2f} : 1",
         "worth": round(ratio, 2) >= chosen["min_reward"], "rsi": rsi_now, "rsi_ok": rsi_ok,
         "no_room": bool(following) and reward <= 0, "kind_ahead": kind,
+        # Lines and look-left levels between the entry and the target: warnings, price stalled there before.
+        "stalls": [{"price": round(other["price"], d), "from": other.get("from"), "zone": bool(other.get("zone"))}
+                   for other in stalls if not _beyond(other["price"], target, side)],
         "confirmed": confirmed, "passed": None,
         # Price back at an old broken line: this visit is the retest. "visit": which return since the break
         # (1 the first), None when the break is off these candles.
         "returned": {"visit": returned["visit"]} if returned is not None else None,
     }
+
+
+def _stall_words(stalls, d, most=3):
+    """'3,717.17 (4-hour), 3,791.62 (4-hour)': the nearest [most] places price stalled on the way."""
+    said = [f"{other['price']:,.{d}f}" + (f" ({other['from']})" if other.get("from") else "") for other in stalls[:most]]
+    return ", ".join(said) + (f" and {len(stalls) - most} more" if len(stalls) > most else "")
 
 
 def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
@@ -683,6 +712,9 @@ def _waiting_for(side_plan_, timeframe=""):
         said += f" -- though the next {side_plan_['kind_ahead']} leaves no room to a target, so not worth taking"
     elif side_plan_["stage"] != "passed" and not side_plan_["worth"]:
         said += f" -- though only {side_plan_['ratio']:.2f} : 1 to the next line, so not worth taking"
+    elif side_plan_["stage"] != "passed" and side_plan_.get("stalls"):
+        said += (f" -- target {side_plan_['target']:,.{side_plan_['decimals']}f}; on the way price stalled at"
+                 f" {_stall_words(side_plan_['stalls'], side_plan_['decimals'])}: watch there")
 
     gone = side_plan_.get("passed")
 
@@ -800,7 +832,9 @@ def _verdict(plans, price, support, resistance, chosen, market, settle=0.0, line
                             f" the range the rules want: skip it.")
 
         return side, (f"{side.title()} setup confirmed at {found['line']:,.{d}f}: in near {found['entry']:,.{d}f}, stop"
-                      f" {found['stop']:,.{d}f}, target {found['target']:,.{d}f}, {found['ratio']:.2f} : 1.")
+                      f" {found['stop']:,.{d}f}, target {found['target']:,.{d}f}, {found['ratio']:.2f} : 1."
+                      + (f" On the way price stalled at {_stall_words(found['stalls'], d)}: watch there."
+                         if found.get("stalls") else ""))
 
     name = market["name"]
     timeframe = GRANULARITY_WORDS.get(chosen["granularity"], "")
