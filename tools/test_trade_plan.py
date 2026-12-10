@@ -285,6 +285,96 @@ check(next(line for line in on15["levels"] if line["price"] == ceiling)["role"] 
       and "(was resistance), but no 4-hour candle has closed more than" in on15["headline"],
       f"the fifteen-minute page calls the four-hour support support, as the four-hour page does ({on15['headline'][:110]})")
 
+# Gold, 10 December 2026: the ceiling broken upward on 3 December, price far above it for days, then back at
+# it for the first time, a wick 2 under and no close under. The break is older than retest_candles, but the
+# first return to a broken line is its retest: wait for confirmation there, not for a close above it again.
+def rally_and_back(rows, top, back_to, steps=10):
+    """[rows], then [steps] candles up to [top] and [steps] down to [back_to]: one clear top, as gold's
+    3,840 was, not two equal highs side by side that would make a line of their own."""
+    out, price = list(rows), rows[-1][3]
+
+    for target in (top, back_to):
+        step = (target - price) / steps
+
+        for _ in range(steps):
+            opened, price = price, price + step
+            rising = price > opened
+            out.append((opened, max(opened, price) + (2 if rising else 0.5), min(opened, price) - (0.5 if rising else 2),
+                        price))
+
+    return out
+
+
+old_break = rally_and_back(broken, ceiling + 140, ceiling + 30)
+settle_now = chosen["break_buffer_atr"] * tp.plan(made(old_break), ceiling + 30, chosen, GOLD)["atr"]
+back = old_break + [(ceiling + 30, ceiling + 31, ceiling - 2, ceiling + 3)]
+returned = tp.plan(made(back), ceiling - 1, chosen, GOLD)
+r_buy = returned["buy"]
+check(r_buy is not None and r_buy["line"] == ceiling and r_buy["stage"] == "confirm" and r_buy["returned"]
+      and r_buy["returned"]["visit"] == 1 and all(step["done"] for step in r_buy["steps"][:2]),
+      f"back at an old broken ceiling for the first time: the retest, waiting for confirmation"
+      f" ({r_buy and r_buy['stage']}, {r_buy and r_buy['returned']})")
+check(f"Buy plan: wait for confirmation at {ceiling:,.2f} (retest of the " in returned["headline"]
+      and "break, its first return): a 4-hour candle to close back above it" in returned["headline"]
+      and "Buy plan: none" not in returned["headline"],
+      f"and says so, with the break's date ({returned['headline'][-200:]})")
+check(abs(r_buy["stop"] - (ceiling - 2 - chosen["stop_atr"] * returned["atr"])) < 0.02 and "wick" in r_buy["stop_working"],
+      f"the stop sits one ATR under this visit's wick ({r_buy['stop_working']})")
+on_it = tp.plan(made(old_break + [(ceiling + 30, ceiling + 31, ceiling + 8, ceiling + 10)]), ceiling + 1, chosen, GOLD)
+check(on_it["buy"]["stage"] == "confirm" and on_it["buy"]["returned"]
+      and "confirmation at" in on_it["headline"],
+      "price at the line now on the candle still forming, no finished candle there yet: the retest has begun")
+green = tp.plan(made(back + [(ceiling + 3, ceiling + 14, ceiling + 1, ceiling + 12)]), ceiling + 12,
+                dict(chosen, rsi_high=99, rsi_low=1), GOLD)
+check(green["buy"]["stage"] == "ready" and green["buy"]["entry"] == round(ceiling + 12, 2)
+      and abs(green["buy"]["stop"] - (ceiling - 2 - chosen["stop_atr"] * green["atr"])) < 0.02,
+      f"a green close back above after the return: confirmed, entry at its close ({green['headline'][:100]})")
+away = tp.plan(made(old_break), ceiling + 30, chosen, GOLD)
+check(not (away["buy"] and away["buy"].get("returned")),
+      "price still well above the old ceiling: no retest yet, nothing to confirm")
+# The 4 December trap: the break was retested and confirmed the day after, then price ran away. That setup
+# passed; the return days later is a new visit, judged from its own first candle -- never "passed" because
+# of the old one.
+trapped = rally_and_back(confirmed + [(ceiling + 12, ceiling + 22, ceiling + 10, ceiling + 20)], ceiling + 140,
+                         ceiling + 30) + [(ceiling + 30, ceiling + 31, ceiling - 2, ceiling + 3)]
+again = tp.plan(made(trapped), ceiling - 1, chosen, GOLD)
+check(again["buy"] and again["buy"]["stage"] == "confirm" and again["buy"]["line"] == ceiling
+      and again["buy"]["returned"]["visit"] == 2 and "its second return" in again["headline"],
+      f"an earlier retest that confirmed and passed does not make this return passed: second return, waiting"
+      f" ({again['headline'][-160:]})")
+# A four-hour close more than the buffer under it: the line is resistance again, and no buy retest.
+closed_under = back + [(ceiling + 3, ceiling + 4, ceiling - 12, ceiling - 10)]
+under = tp.plan(made(closed_under), ceiling - 10, chosen, GOLD)
+check(next(line for line in under["levels"] if line["price"] == ceiling)["role"] == "high"
+      and not (under["buy"] and under["buy"].get("returned")),
+      f"a close under it by more than the buffer ({settle_now:.2f}): resistance again, no buy retest")
+# A close a point under it, inside the buffer: still support, still the retest.
+inside = tp.plan(made(back + [(ceiling + 3, ceiling + 4, ceiling - 3, ceiling - settle_now / 2)]), ceiling - 1,
+                 chosen, GOLD)
+check(inside["buy"] and inside["buy"]["returned"] and inside["buy"]["stage"] == "confirm",
+      "a close under it by less than the buffer: support being tested, the retest goes on")
+# A floor price never broke is a bounce, not a retest: no plan made of it.
+floor_line = prices[0]
+bounce = tp.plan(made(base + [(4020, 4022, floor_line - 1, floor_line + 2)]), floor_line + 1, chosen, GOLD)
+check(not (bounce["buy"] and bounce["buy"].get("returned")),
+      "price at a support it never broke: a bounce, not a retest, so not traded as one")
+# The sell side, the mirror: a floor broken down long ago, price back up under it.
+flip = [(2 * 4050 - o, 2 * 4050 - l, 2 * 4050 - h, 2 * 4050 - c) for o, h, l, c in back]
+mirror = tp.plan(made(flip), 2 * 4050 - (ceiling - 1), chosen, GOLD)
+check(mirror["sell"] and mirror["sell"]["stage"] == "confirm" and mirror["sell"]["returned"]
+      and "Sell plan: wait for confirmation at" in mirror["headline"] and "close back below it" in mirror["headline"],
+      f"selling, the mirror image: a broken floor's first return is its retest ({mirror['headline'][-160:]})")
+# The fifteen-minute page: the four-hour line's job and the return, on fifteen-minute candles; the break
+# itself is off these candles, so its date is not given.
+on15_rows = [(START + timedelta(days=40, minutes=15 * index), ceiling + 9 - index * 0.2, ceiling + 10 - index * 0.2,
+              ceiling + 7 - index * 0.2, ceiling + 8 - index * 0.2) for index in range(40)]
+on15_rows.append((on15_rows[-1][0] + timedelta(minutes=15), ceiling + 0.5, ceiling + 1, ceiling - 1, ceiling + 0.4))
+four = tp.plan(made(back), ceiling - 1, chosen, GOLD)
+fifteen = tp.plan(on15_rows, ceiling, chosen, GOLD, lines=four["levels"], line_atr=four["atr"], lines_from="4-hour",
+                  named=(four["support"], four["resistance"]))
+check(fifteen["buy"] and fifteen["buy"]["stage"] == "confirm" and "(retest of its break)" in fifteen["headline"],
+      f"the fifteen-minute page sees the same retest of the four-hour line ({fifteen['headline'][-160:]})")
+
 # The same rules on a market priced in single figures: lines, figures and words to its own decimals.
 gas_rows = [(o / 1000, h / 1000, l / 1000, c / 1000) for o, h, l, c in zigzag(low=3010, high=3090, wick=2)]
 gas = tp.plan(made(gas_rows + [(3.05, 3.052, 3.046, 3.05)]), 3.05, chosen,

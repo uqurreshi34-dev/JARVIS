@@ -2705,6 +2705,15 @@ broken within `retest_candles` (6) and holding, else the next one to break --
 and where things stand: waiting for the break, for the retest (within
 `touch_atr` of the line), for the confirmation (a candle closing back beyond
 the line in the trade's colour), confirmed on the last candle, or passed.
+A break, and a line's job, need a close more than `break_buffer_atr` (0.06,
+about 3 points on gold) of the line chart's ATR past it; a wick through, or
+a close nearer, is a test. A break older than `retest_candles` is not chased,
+but when price comes back to that line still doing its new job (a ceiling
+turned support, or a floor turned resistance) the return is the retest,
+however old the break: the plan waits for confirmation there, judged from
+this visit's own first candle, and says which return it is ("wait for
+confirmation at 3,697 (retest of the 3 Dec break, its first return)"). A
+support price never broke is a bounce, not a retest, and is not traded.
 The figures: entry at the confirmation's close; stop `stop_atr` (1) ATR
 beyond the retest's wick; target `target_buffer_atr` (0.2) ATR short of the
 next line, or `fallback_reward` (3) R with none in the way; under

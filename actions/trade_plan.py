@@ -21,7 +21,11 @@ with the exact prices for each step and where it stands on each:
                   with RSI above 50 -- momentum with buyers -- but under
                   rsi_high, not already overbought. Selling is the mirror image.
                   A break more than [retest_candles] candles old with no retest
-                  has run away, and is not chased.
+                  has run away, and is not chased -- until price comes back to
+                  the line still doing its new job (a ceiling turned support):
+                  that return is the retest, however old the break, and the
+                  plan waits for the confirmation there. Breaks and jobs both
+                  need a close more than [break_buffer_atr] past the line.
     the figures   entry at the confirmation's close (the line, until then); the
                   stop beyond the retest's wick by [stop_atr] ATRs (beyond the
                   line, until a wick exists); the target [target_buffer_atr]
@@ -247,17 +251,73 @@ def _beyond(value, line, side):
     return value > line if side == "buy" else value < line
 
 
-def _break_of(candles, line, side, window):
-    """The index of a recent close through [line] that has held since, or None."""
+def _break_of(candles, line, side, window, settle=0.0):
+    """The index of a close through [line] by more than [settle], in the last [window] candles, that has held
+    since -- no close back through it by more than [settle] -- or None. The break buffer, as chart_lines.role()
+    reads a break: a close a point past the line is a test of it, not a break, and does not restart the break's
+    clock either (silver's 60.072 close, 0.046 under its broken 60.118 floor, 8 October 2026)."""
+    broke = _settled_break_of(candles, line, side, settle)
+    return broke if broke is not None and broke >= max(1, len(candles) - window) else None
+
+
+def _settled_break_of(candles, line, side, settle):
+    """The index of the close that last broke [line] the [side] way by more than [settle] -- the first close
+    past it after the last one settled on the other side -- or None if these candles do not show it."""
+    sign = 1 if side == "buy" else -1
     closes = [candle[4] for candle in candles]
-    first = max(1, len(candles) - window)
+    other = next((index for index in range(len(closes) - 1, -1, -1) if sign * (closes[index] - line) < -settle), None)
 
-    for index in range(len(candles) - 1, first - 1, -1):
-        if _beyond(closes[index], line, side) and not _beyond(closes[index - 1], line, side):
-            held = all(_beyond(close, line, side) for close in closes[index:])
-            return index if held else None
+    if other is None:
+        return None
 
-    return None
+    return next((index for index in range(other + 1, len(closes)) if sign * (closes[index] - line) > settle), None)
+
+
+def _reaches(candle, line, side, touch):
+    """Whether [candle]'s wick came back to within [touch] of [line]: its low for a buy, its high for a sell."""
+    return candle[3] <= line + touch if side == "buy" else candle[2] >= line - touch
+
+
+def _return_to(candles, line, side, price, touch, settle):
+    """Price back at an old broken line that still does the job a [side] trade wants -- support for a buy,
+    resistance for a sell -- as a retest, however long ago the break: {"from", "broke", "visit"}, or None.
+
+    "from": the first finished candle of this visit (the unbroken run of candles reaching the line up to the
+    last one), or None when only the price now is back at it. Only this visit counts: an earlier dip that
+    touched the line and left is history, so the plan does not call this return "passed" because of it (gold,
+    4 December 2026). "broke": the break's index if these candles show it. "visit": which return to the line
+    this is since the break (None when the break is off these candles)."""
+    start = None
+
+    for index in range(len(candles) - 1, -1, -1):
+        if not _reaches(candles[index], line, side, touch):
+            break
+
+        start = index
+
+    # At the line now, or the last finished candle was: the confirmation candle closes clear of the line, and
+    # the visit is not over until a candle stays away from it.
+    if start is None and abs(price - line) > touch:
+        return None
+
+    broke = _settled_break_of(candles, line, side, settle)
+    visit = None
+
+    # The break candle's own wick is not a return to the line.
+    if start is not None and broke is not None and start <= broke:
+        start = broke + 1 if broke + 1 < len(candles) else None
+
+    if broke is not None:
+        runs, inside = 0, False
+
+        for index in range(broke + 1, len(candles)):
+            reached = _reaches(candles[index], line, side, touch)
+            runs += reached and not inside
+            inside = reached
+
+        visit = runs if start is not None else runs + 1
+
+    return {"from": start, "broke": broke, "visit": visit}
 
 
 def _retest_of(candles, line, side, broke, touch):
@@ -282,12 +342,14 @@ def _confirmation_of(candles, line, side, retest):
     return None
 
 
-def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimals=2, line_atr=None):
+def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimals=2, line_atr=None, returned=None):
     """The plan for one side at [line]: where it stands, its steps, and its figures with their working.
 
     Prices are written to [decimals] places, the market's own. [atr] is these candles' own, for the
     retest's reach and the stop; [line_atr], the ATR of the chart the lines came from (these candles',
     unless given), for how far short of a line the target sits and how far apart lines are.
+    [returned]: price back now at an old broken line (_return_to()) -- the break is done, and this visit is
+    the retest, judged from its own first candle.
     """
     d = decimals
     line_atr = line_atr or atr
@@ -295,13 +357,21 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
     buffer = chosen["target_buffer_atr"] * line_atr
     word = "above" if side == "buy" else "below"
     last = len(candles) - 1
-    retest = _retest_of(candles, line["price"], side, broke, touch) if broke is not None else None
-    confirmed = _confirmation_of(candles, line["price"], side, retest) if retest is not None else None
     price = line["price"]
+
+    if returned is not None:
+        broke = returned["broke"]
+        start = returned["from"]
+        retest = _retest_of(candles, price, side, start - 1, touch) if start is not None else None
+    else:
+        retest = _retest_of(candles, price, side, broke, touch) if broke is not None else None
+
+    confirmed = _confirmation_of(candles, price, side, retest) if retest is not None else None
 
     if confirmed is not None:
         stage = "ready" if confirmed == last else "passed"
-    elif retest is not None:
+    elif retest is not None or returned is not None:
+        # Back at the old line, on the candle still forming if no finished one has reached it yet.
         stage = "confirm"
     elif broke is not None:
         stage = "retest"
@@ -309,9 +379,9 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
         stage = "break"
 
     steps = [
-        {"name": "Break", "done": broke is not None,
+        {"name": "Break", "done": broke is not None or returned is not None,
          "text": f"a {GRANULARITY_WORDS[chosen['granularity']]} candle closes {word} {price:,.{d}f}"},
-        {"name": "Retest", "done": retest is not None,
+        {"name": "Retest", "done": retest is not None or returned is not None,
          "text": f"price comes back to {price:,.{d}f} (within {touch:,.{d}f})"},
         {"name": "Confirmation", "done": confirmed is not None,
          "text": f"a candle closes back {word} {price:,.{d}f}, {'green' if side == 'buy' else 'red'}, with RSI"
@@ -384,25 +454,48 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
         "worth": round(ratio, 2) >= chosen["min_reward"], "rsi": rsi_now, "rsi_ok": rsi_ok,
         "no_room": bool(following) and reward <= 0, "kind_ahead": kind,
         "confirmed": confirmed, "passed": None,
+        # Price back at an old broken line: this visit is the retest. "visit": which return since the break
+        # (1 the first), None when the break is off these candles.
+        "returned": {"visit": returned["visit"]} if returned is not None else None,
     }
 
 
-def _choose_line(side, price, named, candles, chosen):
-    """The line a [side] plan trades, of the [named] ones -- the support and resistance drawn: one broken
-    recently and holding, else the nearest one still to break (above the price for a buy, below for a
-    sell). Only the lines drawn and named, so the plan never waits on a line the chart does not show."""
+def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
+    """(line, broke, returned): the line a [side] plan trades, of the [named] ones -- the support and
+    resistance drawn: one broken recently and holding; else an old broken one price is back at now, doing
+    the job this side wants (support for a buy), as a retest (_return_to()); else the nearest one still to
+    break (above the price for a buy, below for a sell). Only the lines drawn and named, so the plan never
+    waits on a line the chart does not show.
+
+    Gold, 10 December 2026: back at 3,697 for the first time since breaking it upward on 3 December, six
+    four-hour candles had passed, so the break was too old to count and the plan said "Buy plan: none".
+    """
     window = chosen["retest_candles"]
     behind = [line for line in named if not _beyond(line["price"], price, side) or line["price"] == price]
     behind.sort(key=lambda line: abs(line["price"] - price))
 
     for line in behind:
-        broke = _break_of(candles, line["price"], side, window)
+        broke = _break_of(candles, line["price"], side, window, settle)
 
         if broke is not None:
-            return line, broke
+            return line, broke, None
+
+    job = "low" if side == "buy" else "high"
+    touch = chosen["touch_atr"] * atr
+
+    for line in sorted(named, key=lambda line: abs(line["price"] - price)):
+        if line.get("role") != job:
+            continue
+
+        returned = _return_to(candles, line["price"], side, price, touch, settle)
+
+        # A broken line only -- a ceiling turned support (or a floor turned resistance), or one these candles
+        # show broken. A support never broken is a bounce, not a retest, and is not traded.
+        if returned is not None and (line.get("kind") not in (None, job) or returned["broke"] is not None):
+            return line, None, returned
 
     ahead = [line for line in named if _beyond(line["price"], price, side)]
-    return (min(ahead, key=lambda line: abs(line["price"] - price)), None) if ahead else (None, None)
+    return (min(ahead, key=lambda line: abs(line["price"] - price)), None, None) if ahead else (None, None, None)
 
 
 # ---- the whole plan ------------------------------------------------------------------------------
@@ -483,8 +576,9 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
     plans = {}
 
     for side in ("buy", "sell"):
-        line, broke = _choose_line(side, price, named, candles, chosen)
-        plans[side] = side_plan(side, line, candles, atr, rsis, lines, chosen, broke, d, line_atr) if line else None
+        line, broke, returned = _choose_line(side, price, named, candles, chosen, atr, settle)
+        plans[side] = (side_plan(side, line, candles, atr, rsis, lines, chosen, broke, d, line_atr, returned)
+                       if line else None)
 
         # A setup that has been and gone is history: the plan is for the next line to break, with the
         # one that passed kept beside it.
@@ -581,6 +675,16 @@ def _stage_words(side_plan_, timeframe=""):
 
     if side_plan_["stage"] == "retest":
         return f"price to come back to {line}, which it broke {'up' if side_plan_['side'] == 'buy' else 'down'} through"
+
+    returned = side_plan_.get("returned")
+
+    if side_plan_["stage"] == "confirm" and returned is not None:
+        broke = side_plan_.get("broke_at")
+        visit = returned.get("visit")
+        which = {1: "first", 2: "second", 3: "third"}.get(visit, f"number {visit}") if visit else None
+        of = f"the {_uk(broke, '%d %b').lstrip('0')} break" if broke else "its break"
+        return (f"confirmation at {line} (retest of {of}{f', its {which} return' if which else ''}): a {candle}candle"
+                f" to close back {'above' if side_plan_['side'] == 'buy' else 'below'} it")
 
     if side_plan_["stage"] == "confirm":
         return (f"a {candle}candle to close back {'above' if side_plan_['side'] == 'buy' else 'below'} {line}"
