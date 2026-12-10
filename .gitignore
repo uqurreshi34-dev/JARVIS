@@ -48,3 +48,5 @@ gold-backtest-trades.csv
 models/mobile_sam/
 # The face model (YuNet, 227 KB): fetched by tools/face_model.py, never kept in git.
 models/faces/
+
+Claude outputs/
