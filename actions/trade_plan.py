@@ -124,6 +124,11 @@ DEFAULTS = {
     "stop_atr": 1.0,
     # The target: this many ATRs short of the next line (on gold, about $3).
     "target_buffer_atr": 0.2,
+    # Look left for targets and blockers: every level price turned at twice or more (chart_lines.zones), a
+    # high or low that stands out by this many ATRs -- shelves and stalls too, not only the big swings the
+    # lines need (peak_atr). Gold, 10 December 2026: the buy at 3,697 aimed at 4,131, past the 9 December
+    # lows (3,718, 3,737) and the 3,778-3,801 ceiling a trader sees at once.
+    "zone_peak_atr": 1.0,
     # Under this reward : risk, the plan says skip.
     "min_reward": 2.0,
     # With no line in the way, the target is this many times the risk.
@@ -244,6 +249,19 @@ def levels(candles, atr, chosen, yours=()):
             for line in found]
 
 
+def look_left(candles, atr, chosen, lines=(), timeframe=""):
+    """Every level price turned at twice or more on [candles] (chart_lines.zones, highs standing out by
+    [zone_peak_atr] ATRs), lowest first, less those within [merge_atr] of one of [lines] -- already drawn.
+    Each {"price", "kind", "touches", "zone": True, "from": [timeframe], "swings": [[ms, price]]}."""
+    merge = chosen["merge_atr"] * atr
+    found = chart_lines.zones(candles, merge, chosen["swing_strength"], chosen["min_touches"], (),
+                              chosen["zone_peak_atr"] * atr, chosen["peak_candles"])
+    return [{"price": zone["price"], "kind": zone["kind"], "touches": zone["touches"], "yours": False,
+             "zone": True, "from": timeframe,
+             "swings": [[_ms(candles[index][0]), price] for index, price in zone["swings"]]}
+            for zone in found if all(abs(zone["price"] - line["price"]) > merge for line in lines)]
+
+
 # ---- a plan for one side ----------------------------------------------------------------------
 
 def _beyond(value, line, side):
@@ -342,14 +360,16 @@ def _confirmation_of(candles, line, side, retest):
     return None
 
 
-def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimals=2, line_atr=None, returned=None):
+def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimals=2, line_atr=None, returned=None,
+              zones=()):
     """The plan for one side at [line]: where it stands, its steps, and its figures with their working.
 
     Prices are written to [decimals] places, the market's own. [atr] is these candles' own, for the
     retest's reach and the stop; [line_atr], the ATR of the chart the lines came from (these candles',
     unless given), for how far short of a line the target sits and how far apart lines are.
     [returned]: price back now at an old broken line (_return_to()) -- the break is done, and this visit is
-    the retest, judged from its own first candle.
+    the retest, judged from its own first candle. [zones]: look-left levels (look_left()), targets and
+    blockers alongside the lines.
     """
     d = decimals
     line_atr = line_atr or atr
@@ -410,18 +430,23 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
     # The first line in the trade's way: any line past the entry (other than the one traded), however
     # close -- one right under a sell's entry leaves it no room at all, and the plan must say so rather
     # than aim through it at a line further on.
-    ahead = [other for other in lines if _beyond(other["price"], entry, side)
+    # Look left too: a level price turned at twice or more stops a trade short as surely as a line does.
+    ahead = [other for other in list(lines) + list(zones) if _beyond(other["price"], entry, side)
              and abs(other["price"] - price) > chosen["merge_atr"] * line_atr]
     following = min(ahead, key=lambda other: abs(other["price"] - entry)) if ahead else None
     kind = "resistance" if side == "buy" else "support"
+    # Where a look-left level came from, so the working shows why the target sits there.
+    why = (f" (price turned there {following['touches']} times"
+           + (f" on the {following['from']} chart" if following.get("from") else "") + ")"
+           if following and following.get("zone") else "")
 
     if following and not _beyond(following["price"] - sign * buffer, entry, side):
         target = entry
-        target_working = (f"no room: the next {kind}, {following['price']:,.{d}f}, is within"
+        target_working = (f"no room: the next {kind}, {following['price']:,.{d}f}{why}, is within"
                           f" {chosen['target_buffer_atr']:g} ATR ({buffer:,.{d}f}) of the entry, {entry:,.{d}f}")
     elif following:
         target = following["price"] - sign * buffer
-        target_working = (f"the next {kind} {following['price']:,.{d}f}"
+        target_working = (f"the next {kind} {following['price']:,.{d}f}{why}"
                           f" {'-' if side == 'buy' else '+'} {chosen['target_buffer_atr']:g} ATR ({buffer:,.{d}f})"
                           f" = {target:,.{d}f}")
     else:
@@ -524,13 +549,15 @@ def _uk(moment, form="%d %b %H:%M"):
     return gold_strategy.uk_time(moment.astimezone(timezone.utc)).strftime(form)
 
 
-def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, lines_from=None, named=None):
+def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, lines_from=None, named=None,
+         zones=()):
     """The plan from [candles] (oldest first, finished ones only) and the price now.
 
     [market]: {"name", "instrument", "decimals"} -- what it is called, OANDA's name, and its decimal places.
     [lines], [line_atr] and [lines_from]: lines drawn on another chart, its ATR and its timeframe's words --
     the four-hour chart's lines, timed on fifteen-minute candles -- instead of lines from these candles.
     [named]: that chart's (support, resistance) prices, so this page trades the same two lines it does.
+    [zones]: that chart's look-left levels, targets and blockers here beside this chart's own.
     """
     d = market["decimals"]
     if len(candles) < max(30, 2 * chosen["swing_strength"] + 2):
@@ -573,11 +600,19 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
     support, resistance = with_role(support), with_role(resistance)
     named = [line for line in (support, resistance) if line]
 
+    # Look left: this chart's own levels price turned at twice or more, with the longer chart's (given) --
+    # targets and blockers, never lines to trade. On the fifteen-minute page, its own shelves too.
+    timeframe_words = GRANULARITY_WORDS[chosen["granularity"]]
+    left = [zone for zone in zones if all(abs(zone["price"] - line["price"]) > chosen["merge_atr"] * (line_atr or atr)
+                                          for line in lines)]
+    left += look_left(candles, atr, chosen, lines + left, timeframe_words)
+    left.sort(key=lambda zone: zone["price"])
+
     plans = {}
 
     for side in ("buy", "sell"):
         line, broke, returned = _choose_line(side, price, named, candles, chosen, atr, settle)
-        plans[side] = (side_plan(side, line, candles, atr, rsis, lines, chosen, broke, d, line_atr, returned)
+        plans[side] = (side_plan(side, line, candles, atr, rsis, lines, chosen, broke, d, line_atr, returned, left)
                        if line else None)
 
         # A setup that has been and gone is history: the plan is for the next line to break, with the
@@ -587,8 +622,8 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
             ahead = [other for other in lines if _beyond(other["price"], max(price, gone["line"]) if side == "buy"
                                                          else min(price, gone["line"]), side)]
             following = min(ahead, key=lambda other: abs(other["price"] - price)) if ahead else None
-            plans[side] = (side_plan(side, following, candles, atr, rsis, lines, chosen, None, d, line_atr) if following
-                           else None)
+            plans[side] = (side_plan(side, following, candles, atr, rsis, lines, chosen, None, d, line_atr,
+                                     zones=left) if following else None)
             passed = {"line": gone["line"], "entry": gone["entry"], "stop": gone["stop"], "target": gone["target"],
                       "ratio": gone["ratio"], "worth": gone["worth"], "rsi": gone["rsi"], "rsi_ok": gone["rsi_ok"],
                       "when": _uk(candles[gone["confirmed"]][0] + timedelta(
@@ -622,6 +657,11 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
         "rsis": [round(value, 1) if value is not None else None for value in rsis[first_shown:]],
         "levels": [dict(line, last=max(-1, line["last"] - first_shown)) for line in lines],
         "support": support["price"] if support else None, "resistance": resistance["price"] if resistance else None,
+        # Look left: every level price turned at twice or more, for targets and blockers ("look_left"), and the
+        # nearest two each side of the price, drawn faint and labelled ("zones").
+        "look_left": left,
+        "zones": ([zone for zone in left if zone["price"] < price][-2:]
+                  + [zone for zone in left if zone["price"] >= price][:2]),
         # Each one's job now, "low" (support) or "high" (resistance), settled by the last close past it: the
         # support above can be a broken one, now resistance, and the resistance below a broken ceiling, now
         # support -- what alerts and labels call them.
@@ -631,7 +671,7 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
         "buy_passed": plans.get("buy_passed"), "sell_passed": plans.get("sell_passed"),
         "verdict": verdict, "headline": headline,
         "settings": {name: chosen[name] for name in ("swing_strength", "merge_atr", "min_touches", "peak_atr", "peak_candles", "stop_atr",
-                                                     "target_buffer_atr", "min_reward", "retest_candles",
+                                                     "target_buffer_atr", "min_reward", "retest_candles", "zone_peak_atr",
                                                      "touch_atr")},
     }
 
@@ -895,7 +935,8 @@ def entry_plan(client, found, chosen, market, price, live):
         raise PlanError(f"OANDA sent no {GRANULARITY_WORDS[shorter['granularity']]} candles")
 
     shown = plan(candles, price, shorter, market, live, lines=found["levels"], line_atr=found["atr"],
-                 lines_from=found["timeframe"], named=(found["support"], found["resistance"]))
+                 lines_from=found["timeframe"], named=(found["support"], found["resistance"]),
+                 zones=found.get("look_left", ()))
     shown["forming"] = _forming(client, market["instrument"], shorter["granularity"], chosen["utc_candles"],
                                 chosen["mid_prices"])
     return shown

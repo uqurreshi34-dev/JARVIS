@@ -375,6 +375,45 @@ fifteen = tp.plan(on15_rows, ceiling, chosen, GOLD, lines=four["levels"], line_a
 check(fifteen["buy"] and fifteen["buy"]["stage"] == "confirm" and "(retest of its break)" in fifteen["headline"],
       f"the fifteen-minute page sees the same retest of the four-hour line ({fifteen['headline'][-160:]})")
 
+# Look left for the target. OANDA gold's real four-hour candles of 10 December 2026: the buy at the 3,697 retest
+# aimed at 4,131, past the 9 December lows (3,718 and 3,737) and the 3,778-3,801 ceiling a trader sees at once.
+# Every level price turned at twice or more stops a trade short as surely as a line does.
+with open(ROOT / "tools" / "fixtures" / "gold-4h-2026-12-10.csv", encoding="utf-8") as handle:
+    december = [(datetime.strptime("2026 " + row["start (UK)"], "%Y %d %b %H:%M").replace(tzinfo=timezone.utc),
+                 float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"]))
+                for row in csv.DictReader(handle)]
+
+dec = tp.plan(december, 3686.5, chosen, GOLD)
+dec_buy = dec["buy"]
+zone_prices = [zone["price"] for zone in dec["look_left"]]
+check(dec_buy["line"] in (dec["support"], dec["resistance"]) and abs(dec_buy["line"] - 3697.18) < 0.1 and dec_buy["stage"] == "confirm"
+      and dec_buy["returned"], f"real gold, 10 Dec: the buy plan is the retest at 3,697 ({dec['headline'][-220:]})")
+check(3700 < dec_buy["target"] < 3730 and "price turned there" in dec_buy["target_working"]
+      and dec_buy["next_line"] < 3740,
+      f"the target sits short of the 9 December lows, not at 4,131 ({dec_buy['target_working']})")
+check(any(3778 <= price <= 3802 for price in zone_prices) and any(3715 <= price <= 3740 for price in zone_prices),
+      f"looking left, the 9 Dec lows and the 3,778-3,801 ceiling are both seen ({[round(p) for p in zone_prices]})")
+check(not dec_buy["worth"] and "not worth taking" in dec["headline"] and dec["verdict"] == "wait",
+      f"too little room to them for the rules: said plainly ({dec_buy['ratio']} : 1)")
+check(len(dec["zones"]) <= 4 and sum(zone["price"] > 3686.5 for zone in dec["zones"]) <= 2
+      and all(zone.get("zone") and zone["touches"] >= 2 for zone in dec["zones"]),
+      "the panel gets the nearest two look-left levels each side of the price, no more")
+check(tp.plan(december, 3686.5, dict(chosen, zone_peak_atr=50), GOLD)["buy"]["target"] > 4000,
+      "with look-left switched off (a high bar), the target is the far line again: the zones made the difference")
+# On the fifteen-minute page the four-hour levels come along, and its own shelves count too.
+dec15 = [(START + timedelta(days=100, minutes=15 * index), 3690 + 4 * (index % 8 < 4), 3698 + 4 * (index % 8 < 4),
+          3686 + 4 * (index % 8 < 4), 3692 + 4 * (index % 8 < 4)) for index in range(60)]
+dec15 += [(dec15[-1][0] + timedelta(minutes=15 * (step + 1)), 3692 + 3 * step, 3696 + 3 * step + (6 if step == 6 else 0),
+           3690 + 3 * step, 3695 + 3 * step) for step in range(12)]
+dec15 += [(dec15[-1][0] + timedelta(minutes=15 * (step + 1)), 3727 - 3 * step, 3728 - 3 * step, 3722 - 3 * step,
+           3724 - 3 * step) for step in range(10)]
+page = tp.plan(dec15, 3697.0, chosen, GOLD, lines=dec["levels"], line_atr=dec["atr"], lines_from="4-hour",
+               named=(dec["support"], dec["resistance"]), zones=dec["look_left"])
+check(page["buy"] and page["buy"]["target"] < 3740 and "price turned there" in page["buy"]["target_working"],
+      f"the fifteen-minute page looks left too ({page['buy'] and page['buy']['target_working']})")
+check(any(zone.get("from") == "4-hour" for zone in page["look_left"]),
+      "and carries the four-hour levels, said as the four-hour chart's")
+
 # The same rules on a market priced in single figures: lines, figures and words to its own decimals.
 gas_rows = [(o / 1000, h / 1000, l / 1000, c / 1000) for o, h, l, c in zigzag(low=3010, high=3090, wick=2)]
 gas = tp.plan(made(gas_rows + [(3.05, 3.052, 3.046, 3.05)]), 3.05, chosen,
@@ -549,7 +588,8 @@ from trade_plan_panel import TradePlanPanel  # noqa: E402
 panel = TradePlanPanel()
 
 for name, found in (("wait", tp.plan(range_candles, 4050.0, chosen, GOLD)),
-                    ("ready", tp.plan(made(confirmed), ceiling + 12, chosen, GOLD)), ("gas", gas)):
+                    ("ready", tp.plan(made(confirmed), ceiling + 12, chosen, GOLD)), ("december", dec),
+                    ("gas", gas)):
     panel._on_plan(found)
     image = panel.grab()
     check(not image.isNull() and panel._pages[0].height() > panel.height() and not panel._tabs[1].isVisible(),

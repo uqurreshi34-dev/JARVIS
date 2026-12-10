@@ -305,6 +305,23 @@ class _Page(QWidget):
                 painter.setPen(QPen(_tint(colour_of(line), 80), 1, Qt.PenStyle.DashLine))
                 painter.drawLine(QPointF(rect.left(), level(line["price"])), QPointF(rect.right(), level(line["price"])))
 
+        # Look left: the nearest levels price turned at twice or more either side, targets and blockers, faint
+        # and dotted, labelled at the left so they are never taken for support and resistance.
+        painter.setFont(_font(7, mono=True))
+
+        for zone in plan.get("zones") or []:
+            if not low <= zone["price"] <= high:
+                continue
+
+            y = level(zone["price"])
+            painter.setPen(QPen(_tint(_MUTED, 120), 1, Qt.PenStyle.DotLine))
+            painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
+            painter.setPen(QPen(_tint(_MUTED, 200)))
+            painter.drawText(QRectF(rect.left() + 4, y - 13, 260, 12),
+                             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                             f"look left {_price(zone['price'], d)} (turned {zone['touches']}x"
+                             + (f", {zone['from']}" if zone.get("from") else "") + ")")
+
         # The candles, the one still forming after them drawn as OANDA and TradingView draw it, live: so the
         # chart reaches now. Only finished candles are judged. A doji, opening and closing at the same price,
         # is a bar across, as on any chart.
