@@ -596,12 +596,18 @@ def _verdict(plans, price, support, resistance, chosen, market):
 
     if support and resistance and support["price"] < price < resistance["price"]:
         where = f"{name} is between support {s_text} and resistance {r_text}."
+    # A line's job is set by where the price is now, as a trader reads it: a support price has closed
+    # under is resistance from then on, and a resistance price has closed over is support. Named by what
+    # it was made of, gold's broken 3,697 ceiling was still called resistance with price sitting on it from
+    # above (10 December 2026), and read as nothing to buy.
     elif support and price < support["price"]:
-        where = f"{name} has broken below its support at {s_text}" + (
-            f", with resistance at {r_text} above that." if resistance and resistance["price"] > support["price"] else ".")
+        where = f"{name} has broken below its support at {s_text}: that line is resistance now" + (
+            f", with resistance at {r_text} above that." if resistance and resistance["price"] > support["price"]
+            else ".")
     elif resistance and price > resistance["price"]:
-        where = f"{name} has broken above its resistance at {r_text}" + (
-            f", with support at {s_text} below that." if support and support["price"] < resistance["price"] else ".")
+        where = f"{name} has broken above its resistance at {r_text}: that line is support now" + (
+            f", with support at {s_text} below that." if support and support["price"] < resistance["price"]
+            else ".")
     elif support:
         where = f"{name} is above support {s_text}; no resistance: no two recent highs line up."
     elif resistance:

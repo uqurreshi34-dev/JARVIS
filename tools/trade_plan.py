@@ -35,11 +35,11 @@ def report(found):
           " pair of close highs above the price, of lows below it):")
 
     for line in reversed(found["levels"]):
-        kind = "yours" if line["yours"] else f"{line.get('kind') or ''}s".replace("highs", "highs (resistance)").replace(
-            "lows", "lows (support)")
+        kind = "yours" if line["yours"] else (f"{line.get('kind') or ''}s"
+                                              f" ({tp.chart_lines.name(line, found['price']).lower()})")
         mark = " <-" if line["price"] in (found["support"], found["resistance"]) else ""
         swings = ", ".join(f"{_when(when)} at {price:,.{d}f}" for when, price in line.get("swings") or [])
-        print(f"  {line['price']:>12,.{d}f}  {kind:18}  {line['touches']} peaks{mark}: {swings}")
+        print(f"  {line['price']:>12,.{d}f}  {kind:32}  {line['touches']} peaks{mark}: {swings}")
 
     for page in (found, found.get("entry")):
         if page:

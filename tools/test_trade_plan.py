@@ -118,7 +118,7 @@ with open(ROOT / "tools" / "fixtures" / "silver-4h-2026-10-08.csv", encoding="ut
 
 argent = tp.plan(silver, silver[-1][4], chosen, {"name": "Silver", "instrument": "XAG_USD", "decimals": 5})
 check(abs(argent["support"] - 60.118) < 0.01 and abs(argent["resistance"] - 61.956) < 0.01
-      and "has broken below its support at 60.11775" in argent["headline"] and argent["sell"] is None
+      and "has broken below its support at 60.11775: that line is resistance now" in argent["headline"] and argent["sell"] is None
       and "no line below the price" in argent["headline"],
       f"silver: the broken range floor is still drawn as the support it was, and said so ({argent['headline'][:90]})")
 
@@ -262,8 +262,9 @@ failed = base + [(4050, 4062, 4048, 4060), (4060, ceiling + 6, 4058, ceiling + 4
 check(tp.plan(made(failed), 4072, chosen, GOLD)["buy"]["stage"] == "break", "a break that closed back inside is no break")
 
 top = tp.plan(made(broken), ceiling + 18, chosen, GOLD)
-check("has broken above its resistance at" in top["headline"] and top["resistance"] == ceiling,
-      "above the resistance: said that it has broken it, the line still drawn")
+check(f"has broken above its resistance at {ceiling:,.2f}: that line is support now" in top["headline"]
+      and top["resistance"] == ceiling,
+      "above the resistance: said that it has broken it and that it is support now, the line still drawn")
 
 # The same rules on a market priced in single figures: lines, figures and words to its own decimals.
 gas_rows = [(o / 1000, h / 1000, l / 1000, c / 1000) for o, h, l, c in zigzag(low=3010, high=3090, wick=2)]

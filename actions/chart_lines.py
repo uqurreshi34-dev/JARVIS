@@ -14,6 +14,9 @@ Shared by the trade plan (actions/trade_plan.py), the gold backtest and the gold
                 Your own lines are lines whatever the chart says, and keep their own price.
     a zone      for the gold trader's room rule: every level price turned at twice or more, old or new,
                 since any of them can stop a trade short (zones()).
+    its job     where the price is now decides it, as a trader reads a chart: a line above the price is
+                resistance, below it support, whatever peaks made it -- a ceiling price has closed over
+                and sits on is support now (role(), name()).
     room        how far a trade can go before the first line in its way, less a [buffer] -- price
                 often turns just short of a line, so a target is not asked to touch it
 
@@ -175,6 +178,28 @@ def latest(lines, kind):
     pair of that kind, wherever the price is now -- a support price has since broken through is still the
     support it was, and is drawn. None if there is none."""
     return max((line for line in lines if line.get("kind") == kind), key=lambda line: line["last"], default=None)
+
+
+def role(line, price):
+    """The job [line] does now, by where [price] is: "high" (resistance) above the price, "low" (support)
+    below it, whatever peaks it was made of -- a ceiling price has closed over and sits on is support."""
+    return "high" if line["price"] > price else "low"
+
+
+def name(line, price):
+    """What a chart calls [line] with the price at [price]: its job now, and what it was if price has
+    broken it -- "SUPPORT (was resistance)" for gold's 3,697 ceiling with price on it from above
+    (10 December 2026), where "RESISTANCE (broken)" read as a line still overhead. "yours" for your own."""
+    if line.get("yours"):
+        return "yours"
+
+    now = role(line, price)
+    called = "RESISTANCE" if now == "high" else "SUPPORT"
+
+    if (line.get("kind") or now) == now:
+        return called
+
+    return called + (" (was support)" if now == "high" else " (was resistance)")
 
 
 def room(side, entry, lines, buffer):

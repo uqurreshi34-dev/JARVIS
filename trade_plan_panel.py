@@ -32,6 +32,8 @@ from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPicture, QPolygonF
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
+from actions import chart_lines
+
 
 _WIDTH = 900
 _HEIGHT = 700
@@ -258,12 +260,12 @@ class _Page(QWidget):
         def middle(index):
             return rect.left() + (index + 0.5) * step
 
-        def kind_of(line):
-            # A line made of highs is resistance, of lows support -- wherever the price is now.
-            return line.get("kind") or ("high" if line["price"] > plan["price"] else "low")
-
         def colour_of(line):
-            return _AMBER if line["yours"] else (_LOSS if kind_of(line) == "high" else _GAIN)
+            # Coloured by its job now: red above the price, green below -- a broken ceiling is support.
+            if line["yours"]:
+                return _AMBER
+
+            return _LOSS if chart_lines.role(line, plan["price"]) == "high" else _GAIN
 
         # Every line the words name: support, resistance, and each plan's own line.
         named = {plan.get("support"), plan.get("resistance")} | {plan[side]["line"] for side in ("buy", "sell")
@@ -356,9 +358,7 @@ class _Page(QWidget):
             if not low <= line["price"] <= high:
                 continue
 
-            broken = (kind_of(line) == "high") == (line["price"] < plan["price"])
-            name = "yours" if line["yours"] else ("RESISTANCE" if kind_of(line) == "high" else "SUPPORT") + (
-                " (broken)" if broken else "")
+            name = chart_lines.name(line, plan["price"])
             # Short, so it finds a clear place on the line; the rings show the peaks it runs through.
             text = f"{name} {_price(line['price'], d)}" + (f" ({plan['lines_from']})" if plan.get("lines_from") else "")
             painter.setFont(_font(8, bold=True))

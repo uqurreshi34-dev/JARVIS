@@ -3,6 +3,9 @@ rule (actions/gold_strategy.py) built on them.
 
 Checked:
 
+- a line's job is set by where the price is now: above it resistance, below
+  it support, and a broken one says what it was ("SUPPORT (was
+  resistance)"), as gold's 3,697 ceiling on 10 December 2026;
 - room: the first line in a trade's way, less the buffer; none that way is
   None; a trade starting on top of a line has negative room;
 - fifteen-minute candles build into four-hour ones as OANDA's day has them
@@ -148,5 +151,18 @@ check(not enough and room < 2 and abs(line["price"] - 4099) <= 2, f"and the room
 check(roomy.key() == "pullback-1:3-room2" and roomy.key() in gs.REGISTRY and "room=2R" in roomy.name(),
       "the rule has its own key, for gold-trader.json, and its own row in the backtest")
 check(plain.key() == "pullback-1:3", "rules without it keep their key")
+
+# ---- a line's job: by where the price is now ------------------------------------------------------
+
+ceiling = {"price": 3697.177, "kind": "high", "yours": False}
+floor = {"price": 3649.0, "kind": "low", "yours": False}
+check(chart_lines.name(ceiling, 3690.0) == "RESISTANCE" and chart_lines.role(ceiling, 3690.0) == "high",
+      "a ceiling above the price is resistance")
+check(chart_lines.name(ceiling, 3700.93) == "SUPPORT (was resistance)" and chart_lines.role(ceiling, 3700.93) == "low",
+      "a ceiling price has closed over and sits on is support now, and says what it was (gold, 10 Dec 2026)")
+check(chart_lines.name(floor, 3700.0) == "SUPPORT" and chart_lines.name(floor, 3640.0) == "RESISTANCE (was support)",
+      "a floor below the price is support; broken, it is resistance and says what it was")
+check(chart_lines.name({"price": 3750.0, "kind": None, "yours": True}, 3700.0) == "yours",
+      "your own lines keep their own name")
 
 sys.exit(1 if failures else 0)
