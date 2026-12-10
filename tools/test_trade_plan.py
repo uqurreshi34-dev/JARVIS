@@ -274,6 +274,17 @@ check(dipped["role"] == "low" and "(was resistance), but no 4-hour candle has cl
       and "support being tested, not broken" in dip["headline"],
       f"price poking under a broken ceiling with no close under it: still support, being tested ({dip['headline'][:120]})")
 
+# The fifteen-minute page names the four-hour lines as the four-hour page does: fifteen-minute closes under
+# the four-hour support do not make it resistance there (gold, 10 December 2026: 3,697 was support on one
+# page and resistance on the other), and its words say the four-hour closes settle it.
+quarter_dip = [(START + timedelta(days=30, minutes=15 * index), ceiling + 1, ceiling + 2, ceiling - 9, ceiling - 8)
+               for index in range(40)]
+on15 = tp.plan(quarter_dip, ceiling - settle / 2, chosen, GOLD, lines=dip["levels"], line_atr=dip["atr"],
+               lines_from="4-hour", named=(dip["support"], dip["resistance"]))
+check(next(line for line in on15["levels"] if line["price"] == ceiling)["role"] == "low"
+      and "(was resistance), but no 4-hour candle has closed more than" in on15["headline"],
+      f"the fifteen-minute page calls the four-hour support support, as the four-hour page does ({on15['headline'][:110]})")
+
 # The same rules on a market priced in single figures: lines, figures and words to its own decimals.
 gas_rows = [(o / 1000, h / 1000, l / 1000, c / 1000) for o, h, l, c in zigzag(low=3010, high=3090, wick=2)]
 gas = tp.plan(made(gas_rows + [(3.05, 3.052, 3.046, 3.05)]), 3.05, chosen,

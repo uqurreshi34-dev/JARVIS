@@ -467,8 +467,14 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
     settle = chosen["break_buffer_atr"] * (line_atr or atr)
     closes = [candle[4] for candle in candles]
 
+    # Lines from another chart keep the job that chart's closes gave them: the fifteen-minute page names
+    # the four-hour lines as the four-hour page does, or the two pages disagreed -- gold's 3,697 support on
+    # the four-hour page was resistance on the fifteen-minute one, from a 15-minute close (10 Dec 2026).
     def with_role(line):
-        return dict(line, role=chart_lines.role(line, price, closes, settle)) if line else None
+        if not line:
+            return None
+
+        return dict(line, role=line.get("role") or chart_lines.role(line, price, closes, settle))
 
     lines = [with_role(line) for line in lines]
     support, resistance = with_role(support), with_role(resistance)
@@ -499,7 +505,7 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
             else:
                 plans[side + "_passed"] = passed
 
-    verdict, headline = _verdict(plans, price, support, resistance, chosen, market, settle)
+    verdict, headline = _verdict(plans, price, support, resistance, chosen, market, settle, lines_from)
     step = timedelta(seconds=GRANULARITY_SECONDS[chosen["granularity"]])
     next_close = candles[-1][0] + 2 * step
     shown = candles[-chosen["shown_candles"]:]
@@ -627,7 +633,7 @@ def _where(name, price, named, timeframe, settle, d):
     return "; ".join([first] + rest) + missing + "."
 
 
-def _verdict(plans, price, support, resistance, chosen, market, settle=0.0):
+def _verdict(plans, price, support, resistance, chosen, market, settle=0.0, lines_from=None):
     d = market["decimals"]
 
     for side in ("buy", "sell"):
@@ -654,7 +660,8 @@ def _verdict(plans, price, support, resistance, chosen, market, settle=0.0):
 
     name = market["name"]
     timeframe = GRANULARITY_WORDS.get(chosen["granularity"], "")
-    where = _where(name, price, [line for line in (support, resistance) if line], timeframe, settle, d)
+    # A line's job is settled by closes on the chart it was drawn on: four-hour lines by four-hour closes.
+    where = _where(name, price, [line for line in (support, resistance) if line], lines_from or timeframe, settle, d)
 
     waits = [f"{side.title()} plan: wait for {_waiting_for(plans[side], timeframe)}." if plans[side] else
              f"{side.title()} plan: none -- no line {'above' if side == 'buy' else 'below'} the price to break"
