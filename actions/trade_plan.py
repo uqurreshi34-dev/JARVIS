@@ -258,12 +258,13 @@ def levels(candles, atr, chosen, yours=()):
 def look_left(candles, atr, chosen, lines=(), timeframe=""):
     """Every level price turned at twice or more on [candles] (chart_lines.zones, highs standing out by
     [zone_peak_atr] ATRs), lowest first, less those within [merge_atr] of one of [lines] -- already drawn.
-    Each {"price", "kind", "touches", "zone": True, "from": [timeframe], "swings": [[ms, price]]}."""
+    Each {"price", "kind", "touches", "zone": True, "from": [timeframe], "atr": [atr], "swings": [[ms, price]]}:
+    "atr" the ATR of the chart it was found on, so it is measured by its own chart wherever it is used."""
     merge = chosen["merge_atr"] * atr
     found = chart_lines.zones(candles, merge, chosen["swing_strength"], chosen["min_touches"], (),
                               chosen["zone_peak_atr"] * atr, chosen["peak_candles"])
     return [{"price": zone["price"], "kind": zone["kind"], "touches": zone["touches"], "yours": False,
-             "zone": True, "from": timeframe,
+             "zone": True, "from": timeframe, "atr": atr,
              "swings": [[_ms(candles[index][0]), price] for index, price in zone["swings"]]}
             for zone in found if all(abs(zone["price"] - line["price"]) > merge for line in lines)]
 
@@ -369,7 +370,7 @@ def _confirmation_of(candles, line, side, retest):
 
 
 def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimals=2, line_atr=None, returned=None,
-              zones=()):
+              zones=(), again=False):
     """The plan for one side at [line]: where it stands, its steps, and its figures with their working.
 
     Prices are written to [decimals] places, the market's own. [atr] is these candles' own, for the
@@ -377,7 +378,8 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
     unless given), for how far short of a line the target sits and how far apart lines are.
     [returned]: price back now at an old broken line (_return_to()) -- the break is done, and this visit is
     the retest, judged from its own first candle. [zones]: look-left levels (look_left()), targets and
-    blockers alongside the lines.
+    blockers alongside the lines. [again]: a setup at [line] has passed and the line still does this side's
+    job: broken, waiting for price to come back to it once more.
     """
     d = decimals
     line_atr = line_atr or atr
@@ -387,7 +389,9 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
     last = len(candles) - 1
     price = line["price"]
 
-    if returned is not None:
+    if again:
+        retest = None
+    elif returned is not None:
         broke = returned["broke"]
         start = returned["from"]
         retest = _retest_of(candles, price, side, start - 1, touch) if start is not None else None
@@ -401,13 +405,13 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
     elif retest is not None or returned is not None:
         # Back at the old line, on the candle still forming if no finished one has reached it yet.
         stage = "confirm"
-    elif broke is not None:
+    elif broke is not None or again:
         stage = "retest"
     else:
         stage = "break"
 
     steps = [
-        {"name": "Break", "done": broke is not None or returned is not None,
+        {"name": "Break", "done": broke is not None or returned is not None or again,
          "text": f"a {GRANULARITY_WORDS[chosen['granularity']]} candle closes {word} {price:,.{d}f}"},
         {"name": "Retest", "done": retest is not None or returned is not None,
          "text": f"price comes back to {price:,.{d}f} (within {touch:,.{d}f})"},
@@ -439,8 +443,10 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
     # close -- one right under a sell's entry leaves it no room at all, and the plan must say so rather
     # than aim through it at a line further on.
     # Look left too: a level price turned at twice or more stops a trade short as surely as a line does.
+    # Each measured by its own chart's ATR: a fifteen-minute shelf 19 points over gold's 3,697 is a shelf in
+    # its own right, though within half a four-hour ATR of the line (10 December 2026).
     ahead = [other for other in list(lines) + list(zones) if _beyond(other["price"], entry, side)
-             and abs(other["price"] - price) > chosen["merge_atr"] * line_atr]
+             and abs(other["price"] - price) > chosen["merge_atr"] * (other.get("atr") or line_atr)]
     following = min(ahead, key=lambda other: abs(other["price"] - entry)) if ahead else None
     kind = "resistance" if side == "buy" else "support"
     # Where a look-left level came from, so the working shows why the target sits there.
@@ -515,11 +521,16 @@ def _stall_words(stalls, d, most=3):
 
 
 def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
-    """(line, broke, returned): the line a [side] plan trades, of the [named] ones -- the support and
+    """(line, broke, returned, again): the line a [side] plan trades, of the [named] ones -- the support and
     resistance drawn: one broken recently and holding; else an old broken one price is back at now, doing
-    the job this side wants (support for a buy), as a retest (_return_to()); else the nearest one still to
-    break (above the price for a buy, below for a sell). Only the lines drawn and named, so the plan never
-    waits on a line the chart does not show.
+    the job this side wants (support for a buy), as a retest (_return_to()); else an old broken one doing that
+    job with price away from it on the trade's side, waiting for price to come back to it ([again] True);
+    else the nearest one still to break (above the price for a buy, below for a sell). Only the lines drawn
+    and named, so the plan never waits on a line the chart does not show.
+
+    Every page reads it the same, so they agree: gold's 3,697, broken down at 22:00 on 10 December 2026, had
+    the four-hour page waiting for its retest while the fifteen-minute page, its own break gone past
+    [retest_candles] fifteen-minute candles, said there was no sell plan at all.
 
     Gold, 10 December 2026: back at 3,697 for the first time since breaking it upward on 3 December, six
     four-hour candles had passed, so the break was too old to count and the plan said "Buy plan: none".
@@ -532,24 +543,34 @@ def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
         broke = _break_of(candles, line["price"], side, window, settle)
 
         if broke is not None:
-            return line, broke, None
+            return line, broke, None, False
 
     job = "low" if side == "buy" else "high"
     touch = chosen["touch_atr"] * atr
+    away = None
 
     for line in sorted(named, key=lambda line: abs(line["price"] - price)):
         if line.get("role") != job:
             continue
 
-        returned = _return_to(candles, line["price"], side, price, touch, settle)
-
         # A broken line only -- a ceiling turned support (or a floor turned resistance), or one these candles
         # show broken. A support never broken is a bounce, not a retest, and is not traded.
-        if returned is not None and (line.get("kind") not in (None, job) or returned["broke"] is not None):
-            return line, None, returned
+        broken = (line.get("kind") not in (None, job)
+                  or _settled_break_of(candles, line["price"], side, settle) is not None)
+        returned = _return_to(candles, line["price"], side, price, touch, settle)
+
+        if returned is not None and broken:
+            return line, None, returned, False
+
+        if broken and away is None and _beyond(price, line["price"], side):
+            away = line
+
+    if away is not None:
+        return away, None, None, True
 
     ahead = [line for line in named if _beyond(line["price"], price, side)]
-    return (min(ahead, key=lambda line: abs(line["price"] - price)), None, None) if ahead else (None, None, None)
+    return ((min(ahead, key=lambda line: abs(line["price"] - price)), None, None, False) if ahead
+            else (None, None, None, False))
 
 
 # ---- the whole plan ------------------------------------------------------------------------------
@@ -632,27 +653,40 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
     # Look left: this chart's own levels price turned at twice or more, with the longer chart's (given) --
     # targets and blockers, never lines to trade. On the fifteen-minute page, its own shelves too.
     timeframe_words = GRANULARITY_WORDS[chosen["granularity"]]
-    left = [zone for zone in zones if all(abs(zone["price"] - line["price"]) > chosen["merge_atr"] * (line_atr or atr)
-                                          for line in lines)]
+    left = [zone for zone in zones if all(abs(zone["price"] - line["price"])
+                                          > chosen["merge_atr"] * (zone.get("atr") or line_atr or atr) for line in lines)]
     left += look_left(candles, atr, chosen, lines + left, timeframe_words)
     left.sort(key=lambda zone: zone["price"])
 
     plans = {}
 
     for side in ("buy", "sell"):
-        line, broke, returned = _choose_line(side, price, named, candles, chosen, atr, settle)
-        plans[side] = (side_plan(side, line, candles, atr, rsis, lines, chosen, broke, d, line_atr, returned, left)
-                       if line else None)
+        line, broke, returned, again = _choose_line(side, price, named, candles, chosen, atr, settle)
+        plans[side] = (side_plan(side, line, candles, atr, rsis, lines, chosen, broke, d, line_atr, returned, left,
+                                 again) if line else None)
 
         # A setup that has been and gone is history: the plan is for the next line to break, with the
         # one that passed kept beside it.
         if plans[side] and plans[side]["stage"] == "passed":
             gone = plans[side]
-            ahead = [other for other in lines if _beyond(other["price"], max(price, gone["line"]) if side == "buy"
-                                                         else min(price, gone["line"]), side)]
-            following = min(ahead, key=lambda other: abs(other["price"] - price)) if ahead else None
-            plans[side] = (side_plan(side, following, candles, atr, rsis, lines, chosen, None, d, line_atr,
-                                     zones=left) if following else None)
+
+            # The line still does this side's job (support for a buy): the next trade there is price coming
+            # back to it -- the same plan the other page shows for it, never a far line (gold's fifteen-minute
+            # page, 10 December 2026, said the sell had passed while the four-hour page waited for its retest).
+            if line.get("role") == ("low" if side == "buy" else "high"):
+                back = _return_to(candles, line["price"], side, price, chosen["touch_atr"] * atr, settle)
+
+                if back is not None and back["from"] is not None and back["from"] <= gone["confirmed"]:
+                    back = None
+
+                plans[side] = side_plan(side, line, candles, atr, rsis, lines, chosen, None, d, line_atr, back,
+                                        zones=left, again=back is None)
+            else:
+                ahead = [other for other in lines if _beyond(other["price"], max(price, gone["line"]) if side == "buy"
+                                                             else min(price, gone["line"]), side)]
+                following = min(ahead, key=lambda other: abs(other["price"] - price)) if ahead else None
+                plans[side] = (side_plan(side, following, candles, atr, rsis, lines, chosen, None, d, line_atr,
+                                         zones=left) if following else None)
             passed = {"line": gone["line"], "entry": gone["entry"], "stop": gone["stop"], "target": gone["target"],
                       "ratio": gone["ratio"], "worth": gone["worth"], "rsi": gone["rsi"], "rsi_ok": gone["rsi_ok"],
                       "when": _uk(candles[gone["confirmed"]][0] + timedelta(

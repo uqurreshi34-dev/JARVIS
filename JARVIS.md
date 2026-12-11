@@ -2714,6 +2714,12 @@ however old the break: the plan waits for confirmation there, judged from
 this visit's own first candle, and says which return it is ("wait for
 confirmation at 3,697 (retest of the 3 Dec break, its first return)"). A
 support price never broke is a bounce, not a retest, and is not traded.
+A broken line still doing its new job with price away from it on the
+trade's side waits for price to come back to it, on every page -- and so
+does a setup there that has passed -- so the four-hour and fifteen-minute
+pages agree and never send a plan to a far line. Each look-left level is
+measured by the ATR of the chart it was found on, so a fifteen-minute shelf
+near a four-hour line is still warned of.
 The figures: entry at the confirmation's close; stop `stop_atr` (1) ATR
 beyond the retest's wick; target `target_buffer_atr` (0.2) ATR short of the
 next line or look-left level, or `fallback_reward` (3) R with none in the way

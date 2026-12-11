@@ -122,9 +122,11 @@ with open(ROOT / "tools" / "fixtures" / "silver-4h-2026-10-08.csv", encoding="ut
 
 argent = tp.plan(silver, silver[-1][4], chosen, {"name": "Silver", "instrument": "XAG_USD", "decimals": 5})
 check(abs(argent["support"] - 60.118) < 0.01 and abs(argent["resistance"] - 61.956) < 0.01
-      and "resistance 60.11775 (was support) is above" in argent["headline"] and argent["sell"] is None
-      and "no line below the price" in argent["headline"],
-      f"silver: the broken range floor is still drawn as the support it was, and said so ({argent['headline'][:90]})")
+      and "resistance 60.11775 (was support) is above" in argent["headline"]
+      and argent["sell"]["line"] == argent["support"] and argent["sell"]["stage"] == "retest"
+      and "Sell plan: wait for price to come back to 60.11775, which it broke down through" in argent["headline"],
+      f"silver: the broken range floor is still drawn as the support it was, said so, and the sell waits for its"
+      f" retest ({argent['headline'][-160:]})")
 
 # Platinum the same day: resistance through the highs of 2 and 5 Oct (a trader drew 1,737.7), support through
 # the lows of 29 Sep and 2 Oct, broken on 7 Oct. Nothing far above the price, like the 1,834 once offered.
@@ -135,7 +137,8 @@ with open(ROOT / "tools" / "fixtures" / "platinum-4h-2026-10-08.csv", encoding="
 
 metal = tp.plan(platinum, platinum[-1][4], chosen, {"name": "Platinum", "instrument": "XPT_USD", "decimals": 3})
 check(abs(metal["resistance"] - 1731.1) < 1 and abs(metal["support"] - 1667.7) < 1
-      and "(was support) is above" in metal["headline"] and metal["sell"] is None
+      and "(was support) is above" in metal["headline"] and metal["sell"]["line"] == metal["support"]
+      and metal["sell"]["stage"] == "retest"
       and metal["buy"]["line"] == metal["support"] and metal["buy"]["target"] < metal["resistance"],
       f"platinum: support and resistance where the highs and lows pair, the buy aiming short of resistance"
       f" ({metal['headline'][:90]})")
@@ -228,17 +231,20 @@ check(cool["buy"]["rsi_ok"] and cool["verdict"] == "buy" and "Buy setup confirme
 
 later = confirmed + [(ceiling + 12, ceiling + 22, ceiling + 10, ceiling + 20)]
 gone = tp.plan(made(later), ceiling + 20, chosen, GOLD)
-check(gone["buy"] is None and gone["buy_passed"]["line"] == ceiling and gone["buy_passed"]["when"],
-      "a candle later, that setup has been and gone: kept as history, not chased")
+check(gone["buy"]["stage"] == "retest" and gone["buy"]["line"] == ceiling and gone["buy"]["passed"]["line"] == ceiling
+      and gone["buy"]["passed"]["when"] and not gone["buy"]["steps"][1]["done"],
+      "a candle later, that setup has been and gone: kept as history, not chased -- the line still support, the plan"
+      " waits for price to come back to it")
+check(f"Buy plan: wait for price to come back to {ceiling:,.2f}, which it broke up through" in gone["headline"]
+      and f"the last buy setup, at {ceiling:,.2f}, confirmed at" in gone["headline"] and "has passed" in gone["headline"],
+      f"and says so, the setup that passed beside it ({gone['headline'][-220:]})")
 ahead = tp.plan(made(later), ceiling + 20, dict(chosen, your_levels={"XAU_USD": [ceiling + 80.0]}), GOLD)
-check(ahead["buy"]["stage"] == "break" and ahead["buy"]["line"] == ceiling + 80 and ahead["buy"]["passed"]
-      and "confirmed at" in ahead["headline"] and "has passed" in ahead["headline"],
-      f"and the plan moves on to the next line to break ({ahead['headline'][:120]})")
-
-solo = tp.plan(made(later), ceiling + 20, chosen, GOLD)
-check(solo["buy"] is None and "Buy plan: none" in solo["headline"]
-      and f"the last buy setup, at {ceiling:,.2f}, confirmed at" in solo["headline"] and "has passed" in solo["headline"],
-      f"with no line left to wait on, the setup that passed is still said, not dropped ({solo['headline'][-160:]})")
+check(ahead["buy"]["line"] == ceiling and ahead["buy"]["stage"] == "retest",
+      "a line further up is never the plan while the broken one still does its job: no far line to chase")
+back_again = later + [(ceiling + 20, ceiling + 32, ceiling + 18, ceiling + 30), (ceiling + 30, ceiling + 31, ceiling + 1, ceiling + 4)]
+again = tp.plan(made(back_again), ceiling + 4, chosen, GOLD)
+check(again["buy"]["stage"] == "confirm" and again["buy"]["line"] == ceiling and again["buy"]["returned"],
+      f"price back at it after the setup passed: a new visit, waiting for confirmation ({again['headline'][-160:]})")
 live = tp.plan(made(confirmed), ceiling + 12, dict(chosen, rsi_high=99, rsi_low=1), GOLD)["buy"]
 check(live["confirmed_at"] == made(confirmed)[-1][0] + timedelta(hours=4),
       "a live setup carries when its confirmation candle closed")
@@ -451,6 +457,38 @@ check(page["buy"] and page["buy"]["target"] < 3740 and "price turned there" in p
       f"the fifteen-minute page looks left too ({page['buy'] and page['buy']['target_working']})")
 check(any(zone.get("from") == "4-hour" for zone in page["look_left"]),
       "and carries the four-hour levels, said as the four-hour chart's")
+
+# Gold at 22:00 on 10 December 2026: the four-hour candle closed at 3,683, under 3,697 by more than the buffer, so
+# it is resistance. Both pages must read it the same way: the four-hour page waits for the sell's retest, so the
+# fifteen-minute page does too, though its own break is more than entry_retest_candles fifteen-minute candles old.
+closed_under_dec = december + [(december[-1][0] + timedelta(hours=4), 3722.61, 3729.13, 3680.0, 3683.2)]
+four_dec = tp.plan(closed_under_dec, 3683.2, defaults, GOLD)
+evening, previous = [3705 + (1 if index % 2 else -1) for index in range(30)], None
+for start_at, end_at in ((3705, 3716), (3716, 3703), (3703, 3716), (3716, 3700), (3700, 3689), (3689, 3697),
+                         (3697, 3692), (3692, 3683)):
+    count = max(3, round(abs(end_at - start_at) / 2))
+    evening += [start_at + (end_at - start_at) * (step + 1) / count for step in range(count)]
+quarters, previous = [], evening[0]
+for index, closed_at in enumerate(evening):
+    quarters.append((START + timedelta(days=100, minutes=15 * index), previous, max(previous, closed_at) + 0.6,
+                     min(previous, closed_at) - 0.6, closed_at))
+    previous = closed_at
+evening_page = tp.plan(quarters, 3683.2, tp.entry_chosen(defaults), GOLD, lines=four_dec["levels"],
+                       line_atr=four_dec["atr"], lines_from="4-hour", named=(four_dec["support"], four_dec["resistance"]),
+                       zones=four_dec["look_left"])
+check(four_dec["sell"]["stage"] == "retest" and evening_page["sell"] and evening_page["sell"]["stage"] == "retest"
+      and evening_page["sell"]["line"] == four_dec["sell"]["line"]
+      and "Sell plan: wait for price to come back to 3,697.18, which it broke down through" in evening_page["headline"],
+      f"both pages wait for the sell's retest at 3,697 ({evening_page['headline'][-220:]})")
+check(any(stall["from"] == "15-minute" and 3700 < stall["price"] < 3720 for stall in evening_page["buy"]["stalls"])
+      and any(stall["from"] == "15-minute" and stall["price"] < 3697 for stall in evening_page["sell"]["stalls"]),
+      f"fifteen-minute shelves near the line are warned of, each measured by its own chart's ATR, buying and selling"
+      f" ({evening_page['buy']['stalls']}, {evening_page['sell']['stalls']})")
+check(all(zone.get("atr") for zone in evening_page["look_left"])
+      and all(abs(zone["atr"] - four_dec["atr"]) < 0.001 for zone in evening_page["look_left"] if zone["from"] == "4-hour")
+      and all(abs(zone["atr"] - evening_page["atr"]) < 0.001 for zone in evening_page["look_left"]
+              if zone["from"] == "15-minute"),
+      "every look-left level carries the ATR of the chart it was found on")
 
 # The same rules on a market priced in single figures: lines, figures and words to its own decimals.
 gas_rows = [(o / 1000, h / 1000, l / 1000, c / 1000) for o, h, l, c in zigzag(low=3010, high=3090, wick=2)]
