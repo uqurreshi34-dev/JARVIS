@@ -375,7 +375,7 @@ class SpeechEngine:
             _neural_failed_at = 0.0
 
         if engine in voices.LOCAL:
-            voices.local().load_in_background()
+            voices.local(engine).load_in_background()
 
     def set_amplitude_listener(self, listener):
         """Register a callable taking a float 0..1, or None to clear."""
@@ -420,7 +420,7 @@ class SpeechEngine:
             # greeting waits a second or two for it rather than going to
             # the Windows voice.
             if self.engine in voices.LOCAL:
-                voices.local().wait(_LOCAL_LOAD_WAIT)
+                voices.local(self.engine).wait(_LOCAL_LOAD_WAIT)
 
             global _neural_failed_at, _said_sound_at
 
@@ -1171,7 +1171,8 @@ class SpeechEngine:
                 )
 
     def _speak_fallback(self, text):
-        """Say [text] when the chosen voice cannot: Kokoro if it is loaded, Windows' own voice if not."""
+        """Say [text] when the chosen voice cannot: Kokoro if it is loaded, Windows' own voice if not.
+        Kokoro stands in for every other voice, Jenny included (her files missing, say)."""
         if _stop.is_set():
             return
 
@@ -1179,13 +1180,13 @@ class SpeechEngine:
         # waiting for rather than starting the reply in another voice.
         stand_in = voices.local()
 
-        if self.engine not in voices.LOCAL:
+        if self.engine != voices.STAND_IN:
             # Loaded the first time it is needed, not at start-up: its import freezes the HUD for a second or
             # two, which is worth paying only when the network voice has actually failed.
             stand_in.load_in_background()
             stand_in.wait(_LOCAL_LOAD_WAIT)
 
-        if self.engine not in voices.LOCAL and stand_in.ready():
+        if self.engine != voices.STAND_IN and stand_in.ready():
             try:
                 data, samplerate, boundaries = stand_in.audio(text)
             except Exception as error:
@@ -1475,7 +1476,7 @@ def start_voice():
     print(f"[JARVIS] voice: {voices.describe(speech.engine, speech.voice_name)}", flush=True)
 
     if speech.engine in voices.LOCAL:
-        voices.local().load_in_background()
+        voices.local(speech.engine).load_in_background()
 
 
 def prewarm(lines=None):
@@ -1494,6 +1495,6 @@ def prewarm(lines=None):
     # When the local voice is the one that speaks, the phrases are made in it, so it is loaded first. When a
     # network voice speaks, the phrases are made in that, and its stand-in loads only when first needed.
     if speech.engine in voices.LOCAL:
-        voices.local().load()
+        voices.local(speech.engine).load()
 
     speech.prewarm(tuple(dict.fromkeys(lines)))

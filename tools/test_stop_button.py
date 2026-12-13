@@ -246,7 +246,7 @@ def _check_speech(failures):
     import voices
 
     with patch.object(engine, "_speak_neural", side_effect=RuntimeError("offline")), \
-         patch.object(voices, "local", lambda: StillLoading()), \
+         patch.object(voices, "local", lambda *_: StillLoading()), \
          patch.object(speech, "_sapi_voice", FakeVoice):
         press_after(0.15)
         engine.speak(long_reply)

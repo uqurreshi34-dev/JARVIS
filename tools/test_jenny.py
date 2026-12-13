@@ -1,0 +1,354 @@
+"""Jenny (Dioco), the voice Umer trained, as one of JARVIS's voices.
+
+    python tools/test_jenny.py
+
+No model, no espeak, no audio device: her two graphs are stood in for by fakes
+whose answers can be worked out by hand, so the arithmetic around them (pace,
+pause before speaking, noise, chunked vocoder, seam-tone filter) is checked
+exactly. Set JARVIS_TEST_JENNY_FOLDER to a folder made by tools/jenny_pack.py
+to also make speech with her real model.
+
+Covers what she needs to sound as in her blind tests (10 Dec 2026): her text
+read as in training, the vocoder's chunks stitched with no seam, the 1 kHz
+seam tones notched at Q 60, and the same phrase always sounding the same.
+"""
+
+import hashlib
+import io
+import json
+import os
+import sys
+import tempfile
+import types
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+sys.modules.setdefault("sounddevice", types.ModuleType("sounddevice"))
+
+import jenny_text  # noqa: E402
+import voices  # noqa: E402
+
+RESULTS = []
+
+
+def check(condition, label):
+    RESULTS.append((bool(condition), label))
+    print(("PASS " if condition else "FAIL ") + label, flush=True)
+
+
+class _env:
+    """Set environment values for a block, and put the old ones back after."""
+
+    def __init__(self, **values):
+        self.values = values
+
+    def __enter__(self):
+        self.old = {key: os.environ.get(key) for key in self.values}
+
+        for key, value in self.values.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def __exit__(self, *args):
+        for key, value in self.old.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+# ---- reading text as in her training ---------------------------------------------------------
+
+check(jenny_text.pre_phonemize("Mr. Smith  met Dr. Who (twice) .") == "mister smith met doctor who twice.",
+      "abbreviations, brackets and spaces are read as in her training")
+check(jenny_text.to_ascii("\u201cHi\u201d \u2014 it\u2019s 20\u00b0\u2026") == "\"Hi\" - it's 20 degrees...",
+      "curly quotes, dashes, the degree sign and the ellipsis become what she knows")
+check(jenny_text.to_ascii("caf\u00e9 na\u00efve") == "cafe naive", "accents are dropped, the letters kept")
+
+alphabet = {symbol: index for index, symbol in enumerate(["_", " ", ",", ".", "h", "e", "l", "o"])}
+check(jenny_text.token_ids("helo", alphabet) == [0, 4, 0, 5, 0, 6, 0, 7, 0],
+      "phonemes become her numbers with a blank between each and at both ends")
+check(jenny_text.token_ids("hel\u0298o", alphabet, add_blank=False) == [4, 5, 6, 7],
+      "a symbol not in her alphabet is dropped, not guessed")
+check(jenny_text.most_phonemes(128) == 63, "128 tokens hold 63 phonemes with the blanks")
+
+long = "a" * 40 + ", " + "b" * 40 + ". " + "c" * 30
+pieces = jenny_text.split(long, 63)
+check(all(len(piece) <= 63 for piece in pieces) and "".join(pieces).replace(" ", "") == long.replace(" ", ""),
+      "a long sentence is cut into pieces that each fit, and none of it is lost")
+check(pieces[0].endswith(","), "and it is cut at a pause where there is one")
+check(jenny_text.split("x" * 150, 63) and all(len(piece) <= 63 for piece in jenny_text.split("x" * 150, 63)),
+      "a run with no pause in it is still cut to fit")
+check(jenny_text.split("short one.", 63) == ["short one."], "a sentence that fits is left whole")
+
+# The notch as scipy.signal.iircomb(16000/16, 60, ftype='notch', fs=16000) makes it.
+b0, alpha = jenny_text.comb_coefficients(60)
+check(abs(b0 - 0.974482283) < 1e-9 and abs(alpha - 0.948964567) < 1e-9, "the notch at Q 60 is scipy's iircomb")
+impulse = np.zeros(64, dtype=np.float32)
+impulse[0] = 1
+response = jenny_text.comb_notch(impulse, 16, 60)
+check(abs(response[0] - b0) < 1e-6 and abs(response[16] - (b0 * alpha - b0)) < 1e-6
+      and abs(response[32] - (b0 * alpha * alpha - b0 * alpha)) < 1e-6 and abs(response[1:16]).max() == 0,
+      "its impulse response is b0, then b0 x (alpha^k - alpha^(k-1)) every 16 samples, and nothing between")
+rate = 16000
+seconds = np.arange(rate) / rate
+tone = np.sin(2 * np.pi * 3000 * seconds).astype(np.float32)
+speech_like = np.sin(2 * np.pi * 3500 * seconds).astype(np.float32)
+check(np.abs(jenny_text.comb_notch(tone, 16, 60)[rate // 2:]).max() < 0.01, "a 3 kHz seam tone is removed")
+check(np.abs(jenny_text.comb_notch(speech_like, 16, 60)[rate // 2:]).max() > 0.95,
+      "a sound between the tones (3.5 kHz) is kept")
+check(jenny_text.comb_notch(tone, 16, 0) is not None and np.allclose(jenny_text.comb_notch(tone, 16, 0), tone),
+      "Q 0 turns the filter off")
+check(jenny_text.comb_notch(np.zeros(0, dtype=np.float32), 16, 60).size == 0, "an empty sound stays empty")
+
+
+# ---- her two graphs, stood in for -------------------------------------------------------------
+
+T_MAX, CHANNELS, CHUNK, CTX, HOP = 16, 4, 4, 2, 8
+
+
+class _Input:
+    def __init__(self, shape):
+        self.shape = shape
+
+
+class _Encoder:
+    """graph_a: every token lasts exp(logw) = 2 frames, its frame mean is its id, its spread exp(-30)."""
+
+    def get_inputs(self):
+        return [_Input([1, T_MAX]), _Input([1, 1, T_MAX])]
+
+    def run(self, outputs, feeds):
+        ids = feeds["x_ids"].astype(np.float32)
+        m_p = np.repeat(ids[:, None, :], CHANNELS, axis=1)
+        logs_p = np.full_like(m_p, -30.0)
+        logw = np.full((1, 1, T_MAX), np.log(2.0), dtype=np.float32)
+        return [m_p, logs_p, logw]
+
+
+class _Vocoder:
+    """graph_b: each frame becomes HOP samples equal to its first channel, so stitching is exact."""
+
+    calls = 0
+
+    def get_inputs(self):
+        return [_Input([1, CHANNELS, CHUNK + 2 * CTX])]
+
+    def run(self, outputs, feeds):
+        _Vocoder.calls += 1
+        frames = feeds["z_p"][0, 0]
+        return [np.repeat(frames, HOP)[None, None, :].astype(np.float32)]
+
+
+def _pack(folder, **changes):
+    """A folder as tools/jenny_pack.py leaves it, with stand-in graph files."""
+    files = {}
+
+    for name in ("graph_a.onnx", "graph_b.onnx"):
+        path = os.path.join(folder, name)
+
+        with open(path, "wb") as handle:
+            handle.write(name.encode())
+
+        files[name] = hashlib.sha256(name.encode()).hexdigest()
+
+    manifest = {"name": "Jenny (Dioco)", "symbols": ["_", " ", "h", "e", "l", "o", "."], "sample_rate": rate,
+                "hop": HOP, "add_blank": False, "chunk": CHUNK, "ctx": CTX, "length_scale": 1.0,
+                "noise_scale": 0.667, "lead_in": 0, "seam_period": 16, "notch_q": 0, "files": files,
+                "id": "f" * 64}
+    manifest.update(changes)
+
+    with open(os.path.join(folder, voices.JENNY_MANIFEST), "w", encoding="utf-8") as handle:
+        json.dump(manifest, handle)
+
+    return folder
+
+
+def _jenny(folder, speed=1.0):
+    voice = voices.Jenny(folder=folder, speed=speed)
+    ok = voice.load(folder=folder, sessions=(_Encoder(), _Vocoder()), phonemes=lambda text: text)
+    return voice, ok
+
+
+with tempfile.TemporaryDirectory() as folder:
+    voice, ok = _jenny(_pack(folder))
+    check(ok and voice.ready(), f"Jenny loads from a packed folder: {voice.error()}")
+
+    audio, sample_rate = voice._sentence("hello")
+    ids = [2, 3, 4, 4, 5]
+    expected = np.repeat(np.array(ids, dtype=np.float32), 2 * HOP)
+    check(sample_rate == rate, "she speaks at her own 16 kHz")
+    check(len(audio) == len(expected) and np.abs(audio - expected).max() < 1e-4,
+          "every token lasts its frames and the vocoder's chunks join with no seam")
+    check(np.array_equal(voice._sentence("hello")[0], audio), "the same phrase always sounds the same")
+
+    slow, _ = _jenny(folder, speed=0.5)
+    check(len(slow._sentence("hello")[0]) == 2 * len(audio), "half speed makes her twice as long")
+    check(voices.Jenny(folder=folder, speed=0.5).voice_id() != voices.Jenny(folder=folder).voice_id()
+          and voice.voice_id().startswith("jenny:ffff"),
+          "the cache tells her model and pace apart, so a new one is not mixed with the old")
+
+with tempfile.TemporaryDirectory() as folder:
+    voice, _ = _jenny(_pack(folder, lead_in=3))
+    audio, _ = voice._sentence("hello")
+    check(np.abs(audio[:5 * HOP] - 2.0).max() < 1e-4 and len(audio) == (10 + 3) * HOP,
+          "she waits lead_in frames before the first word, as in her exam")
+
+with tempfile.TemporaryDirectory() as folder:
+    voice, _ = _jenny(_pack(folder, add_blank=False))
+    _Vocoder.calls = 0
+    audio, _ = voice._sentence("hello. hello. hello. hello.")
+    gap = int(rate * voices.JENNY_PIECE_GAP_SECONDS)
+    check(len(audio) > 0 and _Vocoder.calls > 0, "a sentence longer than one pass is spoken in pieces")
+    check(np.count_nonzero(audio == 0) >= gap, "with a short pause between the pieces")
+
+with tempfile.TemporaryDirectory() as folder:
+    voice, _ = _jenny(_pack(folder, notch_q=60))
+    plain, _ = _jenny(_pack(tempfile.mkdtemp(), notch_q=0))
+    filtered = voice._sentence("hello")[0]
+    check(not np.allclose(filtered, plain._sentence("hello")[0]) and np.isfinite(filtered).all(),
+          "the seam-tone filter is applied to what she says")
+
+with tempfile.TemporaryDirectory() as folder:
+    _pack(folder)
+
+    with open(os.path.join(folder, "graph_b.onnx"), "ab") as handle:
+        handle.write(b"changed")
+
+    voice, ok = _jenny(folder)
+    check(not ok and "SHA-256" in (voice.error() or ""), "a model file that does not match jenny.json is not used")
+
+with tempfile.TemporaryDirectory() as folder:
+    voice, ok = _jenny(_pack(folder, chunk=CHUNK * 2))
+    check(not ok and "chunk" in (voice.error() or ""), "a graph_b that does not take chunk + 2 x ctx is refused")
+
+with tempfile.TemporaryDirectory() as folder:
+    voice, ok = _jenny(folder)
+    check(not ok and "jenny_pack" in (voice.error() or ""), "with no files, the error says how to put them there")
+    _pack(folder)
+    os.remove(os.path.join(folder, "graph_a.onnx"))
+    voice, ok = _jenny(folder)
+    check(not ok and "graph_a.onnx is missing" in (voice.error() or ""), "a missing graph is named")
+
+with tempfile.TemporaryDirectory() as folder:
+    with open(os.path.join(folder, voices.JENNY_MANIFEST), "w", encoding="utf-8") as handle:
+        json.dump({"symbols": []}, handle)
+
+    try:
+        voices.jenny_manifest(folder)
+        check(False, "a jenny.json missing settings is refused")
+    except ValueError as error:
+        check("sample_rate" in str(error) and "files.graph_a.onnx" in str(error),
+              "a jenny.json missing settings is refused, naming what is missing")
+
+with tempfile.TemporaryDirectory() as folder:
+    voice, _ = _jenny(_pack(folder))
+    data, timings = voice.mp3("hello. hello.")
+    check(sf.info(io.BytesIO(data)).duration > 0 and len(timings) == 2, "she makes MP3 like Kokoro, a sentence each")
+
+
+# ---- one of JARVIS's voices -------------------------------------------------------------------
+
+check("jenny" in voices.ENGINES and "jenny" in voices.LOCAL and voices.LABELS["jenny"] == "JENNY",
+      "Jenny is one of the voices, made on this PC")
+check(voices.local("jenny") is voices.jenny and voices.local() is voices.kokoro
+      and voices.local("kokoro") is voices.kokoro, "each local voice is its own, and Kokoro is the stand-in")
+check(voices.STAND_IN == "kokoro", "Kokoro stands in when any other voice fails, Jenny included")
+check(voices.spoken("jenny") == "Jenny", "she is called Jenny aloud")
+
+for said in ("use jenny", "Jarvis, switch to Jenny please", "use the jenny voice", "switch your voice to jenny"):
+    check(voices.switch_asked(said) == "jenny", f"{said!r} switches to Jenny")
+
+with _env(JARVIS_VOICE_ENGINE="jenny"):
+    check(voices.engine() == "jenny", "JARVIS_VOICE_ENGINE=jenny chooses her")
+
+with tempfile.TemporaryDirectory() as folder, _env(JARVIS_JENNY_FOLDER=folder):
+    check(voices.jenny_folder() == folder, "JARVIS_JENNY_FOLDER says where her files are")
+    check("not set up" in (voices.ready("jenny") or ""), "with no files, 'use Jenny' says she is not set up")
+    _pack(folder)
+    check(voices.ready("jenny") is None, "once packed, she is ready to switch to")
+
+with _env(JARVIS_JENNY_FOLDER=None, LOCALAPPDATA=os.path.join("C:", "Users", "x", "AppData", "Local")):
+    check(voices.jenny_folder().endswith(os.path.join("JARVIS", "jenny")),
+          "by default her files sit beside Kokoro's in LOCALAPPDATA")
+
+
+# ---- tools/jenny_pack.py --------------------------------------------------------------------
+
+sys.path.insert(0, str(ROOT / "tools"))
+import jenny_pack  # noqa: E402
+
+with tempfile.TemporaryDirectory() as work:
+    onnx, mb, out = (os.path.join(work, name) for name in ("onnx", "mb", "out"))
+    os.makedirs(onnx)
+    os.makedirs(os.path.join(mb, "text"))
+
+    for name, body in (("graph_a.onnx", b"a"), ("graph_b.onnx", b"b"), ("graph_b.onnx.data", b"weights")):
+        with open(os.path.join(onnx, name), "wb") as handle:
+            handle.write(body)
+
+    with open(os.path.join(mb, "text", "symbols.py"), "w", encoding="utf-8") as handle:
+        handle.write("_pad = '_'\nsymbols = [_pad] + list(' hel')\n")
+
+    config = {"data": {"sampling_rate": 16000, "hop_length": 256, "add_blank": True,
+                       "text_cleaners": ["english_cleaners2"]},
+              "model": {"mb_istft_vits": True, "subbands": 4, "gen_istft_hop_size": 4}}
+
+    with open(os.path.join(work, "config.json"), "w", encoding="utf-8") as handle:
+        json.dump(config, handle)
+
+    jenny_pack.main(["--onnx_dir", onnx, "--config", os.path.join(work, "config.json"), "--mb_repo", mb,
+                     "--out", out])
+
+    with open(os.path.join(out, voices.JENNY_MANIFEST), encoding="utf-8") as handle:
+        manifest = json.load(handle)
+
+    check(sorted(manifest["files"]) == ["graph_a.onnx", "graph_b.onnx", "graph_b.onnx.data"]
+          and manifest["files"]["graph_b.onnx.data"] == hashlib.sha256(b"weights").hexdigest(),
+          "the pack copies her files, the external weights included, each with its SHA-256")
+    check(manifest["symbols"] == ["_", " ", "h", "e", "l"], "her alphabet comes from the MB repo, in order")
+    check(manifest["seam_period"] == 16 and manifest["notch_q"] == 60 and manifest["lead_in"] == 8
+          and manifest["length_scale"] == 1.1111 and manifest["chunk"] == 64 and manifest["ctx"] == 16,
+          "her measured settings are written: seam 16, Q 60, lead-in 8, 90% pace, chunks of 64 with 16 either side")
+    check(voices.jenny_manifest(out)["name"] == "Jenny (Dioco)", "and JARVIS accepts what it wrote")
+
+    config["data"]["text_cleaners"] = ["basic_cleaners"]
+
+    with open(os.path.join(work, "config.json"), "w", encoding="utf-8") as handle:
+        json.dump(config, handle)
+
+    try:
+        jenny_pack.main(["--onnx_dir", onnx, "--config", os.path.join(work, "config.json"), "--mb_repo", mb,
+                         "--out", out])
+        check(False, "a model read with other cleaners is refused")
+    except SystemExit as error:
+        check("text_cleaners" in str(error), "a model read with other cleaners is refused")
+
+
+# ---- her real model ---------------------------------------------------------------------------
+
+real_folder = os.getenv("JARVIS_TEST_JENNY_FOLDER")
+
+if real_folder:
+    real = voices.Jenny(folder=real_folder)
+    check(real.load(), f"the real Jenny loads: {real.error()}")
+    data, timings = real.mp3("Good evening, boss. The street is quiet.")
+    seconds = sf.info(io.BytesIO(data)).duration
+    check(seconds > 1.5 and len(timings) == 2, f"and speaks two sentences ({seconds:.1f}s of speech)")
+else:
+    print("SKIP Jenny for real (set JARVIS_TEST_JENNY_FOLDER to a folder made by tools/jenny_pack.py)")
+
+
+failed = [label for ok, label in RESULTS if not ok]
+print(f"\n{len(RESULTS) - len(failed)} of {len(RESULTS)} passed")
+sys.exit(1 if failed else 0)

@@ -421,7 +421,7 @@ import speech  # noqa: E402
 engine = speech.SpeechEngine(engine="azure")
 edge = speech.SpeechEngine(engine="edge")
 
-with patch.object(voices, "local", lambda: voice):
+with patch.object(voices, "local", lambda *_: voice):
     kokoro_engine = speech.SpeechEngine(engine="kokoro")
 
 check(engine._cache_key("Done, sir.") == edge._cache_key("Done, sir."),
@@ -432,7 +432,7 @@ check(kokoro_engine._deadline() > engine._deadline(), "a voice made on this PC i
 directory = tempfile.mkdtemp(prefix="jarvis-voice-test-")
 path = os.path.join(directory, "phrase.mp3")
 
-with patch.object(voices, "local", lambda: voice):
+with patch.object(voices, "local", lambda *_: voice):
     kokoro_engine._synthesize_to_cache("Hello. Hello.", path, os.path.join(directory, "phrase.txt"))
 
 check(os.path.exists(path) and len(kokoro_engine._load_boundaries(os.path.join(directory, "phrase.json")) or []) == 2,
@@ -446,7 +446,7 @@ def _record(data, samplerate, boundaries, offset=0):
     played.append((len(data), samplerate))
 
 
-with patch.object(voices, "local", lambda: voice), \
+with patch.object(voices, "local", lambda *_: voice), \
         patch.object(engine, "_play_reactive", side_effect=_record), \
         patch.object(engine, "_speak_neural", side_effect=RuntimeError("Azure answered 403")), \
         patch.object(engine, "_speak_windows", side_effect=windows.append):
@@ -455,6 +455,44 @@ with patch.object(voices, "local", lambda: voice), \
 
 check(played and not windows, "Azure failing: Kokoro says it, not Windows' woman's voice")
 check(not speech.is_speaking(), "and speaking ends")
+
+played.clear()
+
+
+# Jenny is made on this PC too, but she is not the stand-in: when she fails (her files gone), Kokoro speaks.
+class _BrokenJenny:
+    def load_in_background(self):
+        pass
+
+    def wait(self, timeout):
+        return False
+
+    def ready(self):
+        return False
+
+
+broken_jenny = _BrokenJenny()
+asked = []
+
+
+def _local(name=None):
+    asked.append(name)
+    return broken_jenny if name == "jenny" else voice
+
+
+jenny_engine = speech.SpeechEngine(engine="jenny")
+
+with patch.object(voices, "local", _local), \
+        patch.object(jenny_engine, "_play_reactive", side_effect=_record), \
+        patch.object(jenny_engine, "_speak_neural", side_effect=RuntimeError("Jenny's files are not in place")), \
+        patch.object(jenny_engine, "_speak_windows", side_effect=windows.append):
+    speech._neural_failed_at = 0.0
+    jenny_engine.speak("Good evening.")
+
+check(played and not windows and None in asked, "Jenny failing: Kokoro stands in for her, not Windows' voice")
+
+with patch.object(voices, "local", _local):
+    check(jenny_engine._cache_key("Done.") != kokoro_engine._cache_key("Done."), "Jenny's phrases are cached apart")
 
 played.clear()
 
@@ -479,7 +517,7 @@ class _StillLoading:
 
 unloaded = _StillLoading()
 
-with patch.object(voices, "local", lambda: unloaded), \
+with patch.object(voices, "local", lambda *_: unloaded), \
         patch.object(engine, "_play_reactive", side_effect=_record), \
         patch.object(engine, "_speak_neural", side_effect=RuntimeError("Azure answered 403")), \
         patch.object(engine, "_speak_windows", side_effect=windows.append):
@@ -506,7 +544,7 @@ class _HungVoice:
 
 speech._windows_voice_hung.clear()
 
-with patch.object(voices, "local", lambda: unloaded), \
+with patch.object(voices, "local", lambda *_: unloaded), \
         patch.object(speech, "_sapi_voice", _HungVoice), \
         patch.object(speech, "_WINDOWS_VOICE_GRACE", 0.5), \
         patch.object(speech, "_WINDOWS_VOICE_PER_CHAR", 0.0), \
@@ -543,7 +581,7 @@ class _QuickVoice:
         return True
 
 
-with patch.object(voices, "local", lambda: unloaded), \
+with patch.object(voices, "local", lambda *_: unloaded), \
         patch.object(speech, "_sapi_voice", _QuickVoice), \
         patch.object(engine, "_speak_neural", side_effect=RuntimeError("Azure answered 403")):
     for sentence in ("Room sensor online, sir.", "My room cam sensor online, sir."):
@@ -617,7 +655,7 @@ loading.load = (lambda original: (lambda: original(folder=folder, get=_get, sess
 played.clear()
 windows.clear()
 
-with patch.object(voices, "local", lambda: loading), \
+with patch.object(voices, "local", lambda *_: loading), \
         patch.object(kokoro_engine, "_play_reactive", side_effect=_record), \
         patch.object(kokoro_engine, "_speak_windows", side_effect=windows.append), \
         patch.object(speech, "_CACHE_DIR", tempfile.mkdtemp(prefix="jarvis-voice-cache-")):
@@ -694,7 +732,7 @@ switching = speech.SpeechEngine(engine="google")
 before = switching._cache_key("Done, sir.")
 started = []
 
-with patch.object(voices, "local", lambda: voice), \
+with patch.object(voices, "local", lambda *_: voice), \
         patch.object(voice, "load_in_background", lambda: started.append(1)):
     switching.set_engine("kokoro")
 

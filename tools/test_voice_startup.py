@@ -77,7 +77,7 @@ def start_up(engine):
     fake = Counter()
 
     with patch.object(speech.speech, "engine", engine), \
-         patch.object(voices, "local", lambda: fake), \
+         patch.object(voices, "local", lambda *_: fake), \
          patch.object(voices, "describe", lambda *_: f"{engine} voice"), \
          patch.object(speech.speech, "prewarm", lambda *_: None):
         speech.start_voice()
@@ -99,7 +99,7 @@ check(fake.blocking == 1, "and prewarm makes its phrases in it")
 fake = Counter()
 
 with patch.object(speech.speech, "engine", "google"), \
-     patch.object(voices, "local", lambda: fake), \
+     patch.object(voices, "local", lambda *_: fake), \
      patch.object(speech.speech, "_play_reactive", lambda *a, **k: None) as played, \
      patch.object(speech.speech, "_speak_windows", lambda *a, **k: fake.said.append("WINDOWS")):
     speech._stop.clear()

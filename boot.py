@@ -83,7 +83,8 @@ def _speech():
     import voices
 
     name = voices.engine()
-    library = {"google": "requests", "azure": "requests", "kokoro": "phonemizer", "edge": "edge_tts"}[name]
+    library = {"google": "requests", "azure": "requests", "kokoro": "phonemizer", "jenny": "phonemizer",
+               "edge": "edge_tts"}[name]
 
     try:
         __import__(library)
