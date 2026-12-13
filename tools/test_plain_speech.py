@@ -77,8 +77,13 @@ audio_body = audio_body[:audio_body.index("\n    def ", 10)]
 reply_body = main_source[main_source.index("    def _reply(self, text):"):]
 reply_body = reply_body[:reply_body.index("\n    def ", 10)]
 
-check("_plain(text)" in speak_body, "the voice speaks plain words")
-check("_plain(text)" in audio_body, "and so does the phone's audio")
+# The voice's words are made in one place (_words: plain, then what the voice calls Umer).
+words_body = speech_source[speech_source.index("    def _words(self, text):"):]
+words_body = words_body[:words_body.index("\n    def ", 10)]
+
+check("_plain(text)" in words_body, "the voice's words are made plain")
+check("self._words(text)" in speak_body, "the voice speaks plain words")
+check("self._words(text)" in audio_body, "and so does the phone's audio")
 check("phrases.plain(text)" in reply_body, "the HUD shows plain words")
 check("spoken = phrases.plain(spoken)" in main_source, "and so does the phone's reply")
 

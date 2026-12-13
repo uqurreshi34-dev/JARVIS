@@ -40,6 +40,12 @@ from actions import social
 from voice import FILLERS, FOLLOW_UP_SECONDS, addressed_command, named_command, set_phone_active, wake_heard
 
 import speech
+import voices
+
+
+def _shown(reply):
+    """A reply as the phone shows it: Umer called what the voice speaking calls him ("boss" in Jenny's)."""
+    return voices.addressed(reply, speech.current_engine())
 
 
 # Loaded here rather than relied upon from elsewhere: this module reads
@@ -1194,12 +1200,12 @@ class PhoneServer:
 
             if isinstance(reply, dict):
                 return jsonify({
-                    "reply": reply.get("reply", ""),
+                    "reply": _shown(reply.get("reply", "")),
                     "speak": reply.get("speak", []),
                 })
 
             return jsonify({
-                "reply": reply or "",
+                "reply": _shown(reply or ""),
                 "speak": [],
             })
 
@@ -1632,7 +1638,7 @@ class PhoneServer:
             if isinstance(reply, dict):
                 return jsonify({
                     "heard": text,
-                    "reply": reply.get("spoken", ""),
+                    "reply": _shown(reply.get("spoken", "")),
                     "link": reply.get("link"),
                     **self._camera_or_grid(text),
                 })
@@ -1644,7 +1650,7 @@ class PhoneServer:
 
             return jsonify({
                 "heard": text,
-                "reply": reply,
+                "reply": _shown(reply),
                 **self._camera_or_grid(text),
             })
 
@@ -1719,7 +1725,7 @@ class PhoneServer:
                 if isinstance(reply, dict):
                     return jsonify({
                         "heard": text,
-                        "reply": reply.get("spoken", ""),
+                        "reply": _shown(reply.get("spoken", "")),
                         "link": reply.get("link"),
                         **self._camera_or_grid(text),
                     })
@@ -1731,7 +1737,7 @@ class PhoneServer:
 
                 return jsonify({
                     "heard": text,
-                    "reply": reply,
+                    "reply": _shown(reply),
                     **self._camera_or_grid(text),
                 })
 

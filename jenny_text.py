@@ -10,6 +10,7 @@ training exactly, kept apart so it can be tested without one:
     espeak          the phonemizer settings she was trained with
     token_ids       phonemes -> her alphabet's numbers, with the blanks between them
     split           phonemes too long for one pass cut into pieces, at a pause where possible
+    retime          her pace, changed evenly across a sentence (JARVIS_JENNY_SPEED)
     comb_notch      removes the faint steady tones her vocoder leaves at every multiple of
                     sample_rate / seam period (1 kHz for her); measured and tuned 10 Dec 2026
 
@@ -125,6 +126,23 @@ def split(phonemes, limit):
 
 
 # ---- the seam tones -------------------------------------------------------------------------------
+
+def retime(frames, speed):
+    """Her frame counts per token, the whole timeline sped up evenly by [speed] (1.05 = 5% quicker).
+
+    Her model rounds every token up to whole frames, which adds about a third to her length and does not
+    shrink with a smaller length_scale, so pace is changed here instead: the rounded timeline is scaled and
+    rounded again where each token ends, so the total is right to a frame and no token goes under one frame.
+    At speed 1 the frames are returned as they are, exactly as measured in her exam.
+    """
+    frames = np.asarray(frames, dtype=np.int64)
+
+    if speed == 1 or frames.size == 0:
+        return frames
+
+    ends = np.round(np.concatenate([[0], np.cumsum(frames)]) / speed).astype(np.int64)
+    return np.maximum(np.diff(ends), 1)
+
 
 def comb_coefficients(q):
     """(b0, alpha) of a comb notch whose every notch is 1/[q] of the spacing between them, as

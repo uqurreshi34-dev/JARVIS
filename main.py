@@ -15,7 +15,7 @@ from voice import (
 )
 from speech import prewarm, set_amplitude_listener, speak, set_sentence_listener
 from speech import set_speaking_listener, stop_speaking as stop_speech
-from speech import first_sound, mark_turn, start_voice
+from speech import current_engine, first_sound, mark_turn, start_voice
 from news_panel import NewsPanel
 from mev_panel import MevPanel
 from arb_panel import ArbPanel
@@ -100,6 +100,7 @@ from actions.watch import watcher, catch_up
 from actions.gold_trader import trader as gold_trader
 from actions.trend_trader import trader as trend_trader
 import phrases
+import voices
 import request_log
 from actions.markets import market_monitor
 from actions.patterns import pattern_monitor
@@ -297,8 +298,9 @@ class Assistant:
         self._hud.heard_changed.emit(text)
 
     def _reply(self, text):
-        # A model's **bold** and bullets are for a screen, not the HUD.
-        self._hud.reply_changed.emit(phrases.plain(text))
+        # A model's **bold** and bullets are for a screen, not the HUD; and the HUD calls Umer what the voice
+        # does ("boss" in Jenny's).
+        self._hud.reply_changed.emit(voices.addressed(phrases.plain(text), current_engine()))
 
     def _say(self, text):
         # Once stopped, the rest of the turn stays silent, including any

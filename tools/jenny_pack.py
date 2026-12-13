@@ -12,7 +12,8 @@ SHA-256, so JARVIS uses only what this wrote.
 
 The settings default to what her 401-sentence exam and blind tests chose (10 Dec 2026): 90% pace
 (length_scale 1.1111), 8 frames before she speaks (lead_in), noise 0.667, graph_b in chunks of 64
-frames with 16 either side, and the seam-tone comb notch at Q 60.
+frames with 16 either side, and the seam-tone comb notch at Q 60. She calls Umer --address
+(boss, chosen 13 Dec 2026); the other voices keep sir.
 """
 
 import argparse
@@ -78,6 +79,7 @@ def settings_from(config, args, symbols):
         "lead_in": args.lead_in,
         "seam_period": int(model["subbands"]) * int(model["gen_istft_hop_size"]),
         "notch_q": args.notch_q,
+        "address": args.address,
     }
 
 
@@ -95,7 +97,13 @@ def main(argv=None):
     ap.add_argument("--noise_scale", type=float, default=0.667)
     ap.add_argument("--lead_in", type=int, default=8)
     ap.add_argument("--notch_q", type=float, default=60.0)
+    ap.add_argument("--address", default="boss", help="what she calls Umer in place of sir: a word or two, letters only")
     args = ap.parse_args(argv)
+
+    if not voices.ADDRESS_WORD.fullmatch(args.address.strip()):
+        raise SystemExit(f"--address {args.address!r} is not a word or two of letters")
+
+    args.address = args.address.strip().casefold()
 
     with open(args.config, encoding="utf-8") as handle:
         config = json.load(handle)

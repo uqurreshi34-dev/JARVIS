@@ -401,7 +401,7 @@ class SpeechEngine:
 
     def speak(self, text):
         # Whatever says it, the voice never reads out "asterisk asterisk".
-        text = _plain(text)
+        text = self._words(text)
 
         print(f"JARVIS: {text}", flush=True)
 
@@ -544,7 +544,7 @@ class SpeechEngine:
                 time.sleep(0.05)
 
             try:
-                self._audio_for(phrase)
+                self._audio_for(self._words(phrase))
             except Exception as error:
                 # One failure says the voice is unreachable; the rest would
                 # each say so again, and each pay its timeout.
@@ -596,6 +596,11 @@ class SpeechEngine:
 
             print(f"[JARVIS] pruned {overflow} old cached phrases")
 
+    def _words(self, text):
+        """[text] as this voice says it: no markdown read out, and Umer called what the voice calls him
+        (voices.addressed: "sir" in the code, "boss" in Jenny's voice)."""
+        return voices.addressed(_plain(text), self.engine)
+
     def invalidate(self, text):
         """Remove one phrase from both the memory and disk cache.
 
@@ -603,7 +608,7 @@ class SpeechEngine:
         say -- without needing to know its hash or clear the whole
         cache. Returns True if anything was actually found and removed.
         """
-        key = self._cache_key(text)
+        key = self._cache_key(self._words(text))
         path = os.path.join(_CACHE_DIR, f"{key}.mp3")
         sidecar = os.path.join(_CACHE_DIR, f"{key}.txt")
         metadata = os.path.join(_CACHE_DIR, f"{key}.json")
@@ -732,7 +737,7 @@ class SpeechEngine:
         already said is served with no synthesis at all -- and anything
         new is cached for the next time it's said out loud.
         """
-        text = _plain(text)
+        text = self._words(text)
 
         if not text or not text.strip():
             return None
@@ -766,7 +771,7 @@ class SpeechEngine:
         and the same disk cache as speak(), only decoded and resampled on this side. None when
         there is nothing to say or the voice could not be made.
         """
-        text = _plain(text)
+        text = self._words(text)
 
         if not text or not text.strip():
             return None

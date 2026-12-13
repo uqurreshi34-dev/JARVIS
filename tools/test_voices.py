@@ -494,6 +494,21 @@ check(played and not windows and None in asked, "Jenny failing: Kokoro stands in
 with patch.object(voices, "local", _local):
     check(jenny_engine._cache_key("Done.") != kokoro_engine._cache_key("Done."), "Jenny's phrases are cached apart")
 
+# What each voice calls Umer is changed as it is said, phone and toy included (speak, audio_bytes and pcm16 all
+# start from _words), and a phrase made ahead of time is made the way it will be said.
+with patch.object(voices.jenny, "_address", "boss"):
+    check(jenny_engine._words("**Done**, sir.") == "Done, boss.", "Jenny says boss, and no markdown")
+    check(kokoro_engine._words("Done, sir.") == "Done, sir." and engine._words("Done, sir.") == "Done, sir.",
+          "Fable and the network voices say sir")
+    made = []
+
+    with patch.object(jenny_engine, "_audio_for", side_effect=made.append), \
+            patch.object(jenny_engine, "_prune_disk_cache", lambda: None), \
+            patch.object(speech, "_PREWARM_GAP", 0):
+        jenny_engine.prewarm(("Right away, sir.",))
+
+    check(made == ["Right away, boss."], "a phrase made ahead in her voice is made as she will say it")
+
 played.clear()
 
 

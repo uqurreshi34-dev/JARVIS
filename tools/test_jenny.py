@@ -22,6 +22,8 @@ import tempfile
 import types
 from pathlib import Path
 
+from unittest.mock import patch
+
 import numpy as np
 import soundfile as sf
 
@@ -90,6 +92,15 @@ check(pieces[0].endswith(","), "and it is cut at a pause where there is one")
 check(jenny_text.split("x" * 150, 63) and all(len(piece) <= 63 for piece in jenny_text.split("x" * 150, 63)),
       "a run with no pause in it is still cut to fit")
 check(jenny_text.split("short one.", 63) == ["short one."], "a sentence that fits is left whole")
+
+frames = np.array([3, 1, 5, 2, 1, 4, 6, 1, 2, 3])
+check(np.array_equal(jenny_text.retime(frames, 1), frames), "at speed 1 her timing is exactly as in her exam")
+quicker = jenny_text.retime(frames, 1.1)
+check(abs(quicker.sum() - frames.sum() / 1.1) <= 1 and quicker.min() >= 1,
+      f"10% quicker is 10% shorter to a frame ({frames.sum()} -> {quicker.sum()}), no sound under one frame")
+check(jenny_text.retime(frames, 0.5).sum() == 2 * frames.sum(), "half speed is exactly twice as long")
+check(jenny_text.retime(np.ones(20, dtype=np.int64), 2.0).min() == 1, "a one-frame sound is never dropped")
+check(jenny_text.retime([], 1.1).size == 0, "nothing to say stays nothing")
 
 # The notch as scipy.signal.iircomb(16000/16, 60, ftype='notch', fs=16000) makes it.
 b0, alpha = jenny_text.comb_coefficients(60)
@@ -269,7 +280,9 @@ check(voices.spoken("jenny") == "Jenny", "she is called Jenny aloud")
 for said in ("use jenny", "Jarvis, switch to Jenny please", "use the jenny voice", "switch your voice to jenny"):
     check(voices.switch_asked(said) == "jenny", f"{said!r} switches to Jenny")
 
-with _env(JARVIS_VOICE_ENGINE="jenny"):
+# A voice chosen aloud is kept in voice.json and wins over .env (on Umer's PC, "use Fable" was), so only
+# .env is asked here.
+with _env(JARVIS_VOICE_ENGINE="jenny"), patch.object(voices, "chosen", lambda: None):
     check(voices.engine() == "jenny", "JARVIS_VOICE_ENGINE=jenny chooses her")
 
 with tempfile.TemporaryDirectory() as folder, _env(JARVIS_JENNY_FOLDER=folder):
@@ -321,6 +334,16 @@ with tempfile.TemporaryDirectory() as work:
           and manifest["length_scale"] == 1.1111 and manifest["chunk"] == 64 and manifest["ctx"] == 16,
           "her measured settings are written: seam 16, Q 60, lead-in 8, 90% pace, chunks of 64 with 16 either side")
     check(voices.jenny_manifest(out)["name"] == "Jenny (Dioco)", "and JARVIS accepts what it wrote")
+    check(manifest["address"] == "boss" and voices.Jenny(folder=out).address() == "boss",
+          "she calls Umer boss unless packed with another word")
+
+    for bad in ("<b>boss</b>", "boss!", "", "one two three"):
+        try:
+            jenny_pack.main(["--onnx_dir", onnx, "--config", os.path.join(work, "config.json"), "--mb_repo", mb,
+                             "--out", out, "--address", bad])
+            check(False, f"--address {bad!r} is refused")
+        except SystemExit as error:
+            check("--address" in str(error), f"--address {bad!r} is refused: only a word or two of letters")
 
     config["data"]["text_cleaners"] = ["basic_cleaners"]
 
@@ -333,6 +356,42 @@ with tempfile.TemporaryDirectory() as work:
         check(False, "a model read with other cleaners is refused")
     except SystemExit as error:
         check("text_cleaners" in str(error), "a model read with other cleaners is refused")
+
+
+# ---- what she calls Umer -----------------------------------------------------------------------
+
+with tempfile.TemporaryDirectory() as folder:
+    _pack(folder, address="boss")
+    boss = voices.Jenny(folder=folder)
+
+    with patch.object(voices, "jenny", boss):
+        check(voices.address("jenny") == "boss" and voices.address("kokoro") == "sir"
+              and voices.address("google") == "sir", "Jenny calls him boss; Fable, Google and the rest sir")
+
+        for written, said in (("Done, sir.", "Done, boss."), ("Sir, the door is open.", "Boss, the door is open."),
+                              ("YES SIR", "YES BOSS"), ("Good evening sir", "Good evening boss"),
+                              ("Yes sir. Sir, really.", "Yes boss. Boss, really."),
+                              ("Sir Keir Starmer spoke today, sir.", "Sir Keir Starmer spoke today, boss."),
+                              ("The sirloin, sir, and the siren.", "The sirloin, boss, and the siren."),
+                              ("sir_notes.txt is saved, sir.", "sir_notes.txt is saved, boss."),
+                              ("", ""), ("Nothing to change.", "Nothing to change.")):
+            check(voices.addressed(written, "jenny") == said, f"{written!r} in her voice is {said!r}")
+
+        check(voices.addressed("Done, sir.", "kokoro") == "Done, sir.", "in Fable's voice it stays sir")
+        check(voices.addressed(None, "jenny") is None, "no reply is left alone")
+        check(set(voices.addresses()) == {"sir", "boss"}, "every voice's word is known")
+
+        with _env(GOOGLE_TTS_API_KEY="g"):
+            for said in ("use fable boss", "switch to jenny sir", "use google boss"):
+                check(voices.switch_asked(said) in ("kokoro", "jenny", "google"),
+                      f"{said!r} switches, whichever word he is called")
+
+with tempfile.TemporaryDirectory() as folder:
+    _pack(folder)
+    check(voices.Jenny(folder=folder).address() == "sir", "a jenny.json from before this setting keeps sir")
+    _pack(folder, address="boss; rm -rf")
+    check(voices.Jenny(folder=folder).address() == "sir", "a word that is not letters is never spoken")
+    check(voices.Jenny(folder=tempfile.mkdtemp()).address() == "sir", "no files: sir")
 
 
 # ---- her real model ---------------------------------------------------------------------------

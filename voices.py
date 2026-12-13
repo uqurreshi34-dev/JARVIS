@@ -23,6 +23,9 @@
             Her files are put in place once with tools/jenny_pack.py and
             checked against the SHA-256s it writes (jenny.json). Only when
             chosen aloud ("use Jenny") or with JARVIS_VOICE_ENGINE=jenny.
+            She calls Umer what jenny.json says ("address", boss unless
+            packed with another), and her pace is JARVIS_JENNY_SPEED (1.0
+            as measured, 1.05 a little quicker; 0.5 to 2.0).
     edge    Edge's Read Aloud service: Ryan with no key, but unofficial.
             Since 10 October 2026 it refuses every client with a 403
             (rany2/edge-tts issue 490); it stays here for when it works
@@ -219,7 +222,7 @@ def switch_asked(text):
     for lead in ("jarvis ", "please ", "can you ", "could you "):
         rest = rest[len(lead):] if rest.startswith(lead) else rest
 
-    for tail in (" please", " jarvis", " sir", " now"):
+    for tail in (" please", " jarvis", " now", *(f" {word}" for word in addresses())):
         rest = rest[:-len(tail)] if rest.endswith(tail) else rest
 
     for verb in ("switch back to", "switch to", "change back to", "change to", "go back to", "use"):
@@ -227,6 +230,60 @@ def switch_asked(text):
             return named[0]
 
     return None
+
+
+# ---- what JARVIS calls Umer ------------------------------------------------------------------
+
+# The word replies are written with. A voice may say another in its place (Jenny's jenny.json
+# "address"); every reply is changed only as it is spoken or shown (addressed), never in the code.
+WRITTEN_ADDRESS = "sir"
+
+# What a voice may be set to call him: a word or two, letters only, so nothing odd is ever spoken.
+ADDRESS_WORD = re.compile(r"[A-Za-z]+(?: [A-Za-z]+)?")
+
+# "sir" as a whole word. Capital "Sir" before a capitalised name is a title (Sir Keir Starmer), not him.
+_WRITTEN = re.compile(r"\b[Ss][Ii][Rr]\b")
+_TITLE = re.compile(r"Sir\s+[A-Z]")
+
+
+def address(name=None):
+    """What voice [name] (the chosen one when None) calls Umer: Jenny what jenny.json says, the rest sir."""
+    name = name or engine()
+
+    if name == "jenny":
+        return jenny.address()
+
+    return WRITTEN_ADDRESS
+
+
+def addresses():
+    """Every word a voice calls Umer, so "use Fable, boss" is understood as well as "use Fable, sir"."""
+    return tuple(dict.fromkeys(address(name) for name in ENGINES))
+
+
+def addressed(text, name=None):
+    """[text] as voice [name] (the chosen one when None) says it: "Done, sir." becomes "Done, boss." for
+    Jenny, keeping its capitals. Titles ("Sir Keir") and words that only contain it ("sirloin") are kept."""
+    if not text:
+        return text
+
+    word = address(name)
+
+    if word == WRITTEN_ADDRESS:
+        return text
+
+    def swap(match):
+        found = match.group(0)
+
+        if _TITLE.match(text, match.start()):
+            return found
+
+        if found.isupper():
+            return word.upper()
+
+        return word[:1].upper() + word[1:] if found[0].isupper() else word
+
+    return _WRITTEN.sub(swap, text)
 
 
 def voice_id(name, voice):
@@ -964,7 +1021,21 @@ class Jenny(LocalVoice):
     def __init__(self, folder=None, speed=None):
         super().__init__()
         self.folder = folder
+        self._address = None
         self.speed = speed if speed is not None else (_float(os.getenv(JENNY_SPEED_ENV), 0.5, 2.0) or 1.0)
+
+    def address(self):
+        """What she calls Umer: jenny.json's "address" (read once), else sir."""
+        if self._address is None:
+            try:
+                with open(os.path.join(self.folder or jenny_folder(), JENNY_MANIFEST), encoding="utf-8") as handle:
+                    word = str(json.load(handle).get("address") or "").strip()
+            except (OSError, ValueError, AttributeError):
+                word = ""
+
+            self._address = word.casefold() if ADDRESS_WORD.fullmatch(word) else WRITTEN_ADDRESS
+
+        return self._address
 
     def voice_id(self):
         """Her model's fingerprint (from jenny.json, so a new model is cached apart) and her pace."""
@@ -982,6 +1053,7 @@ class Jenny(LocalVoice):
 
         folder = folder or self.folder or jenny_folder()
         manifest = jenny_manifest(folder)
+        self._address = None
 
         for name, expected in manifest["files"].items():
             path = os.path.join(folder, name)
@@ -1040,6 +1112,8 @@ class Jenny(LocalVoice):
 
     def _speak_ids(self, ids, lead_in, piece):
         """Sound for one piece of a sentence: graph_a, the durations and noise here, graph_b by chunks."""
+        import jenny_text
+
         model = self._model
         settings = model["settings"]
         max_tokens = model["max_tokens"]
@@ -1049,8 +1123,10 @@ class Jenny(LocalVoice):
         x_mask[:, :, :len(ids)] = 1.0
         m_p, logs_p, logw = model["encoder"].run(None, {"x_ids": x_ids, "x_mask": x_mask})
 
-        length_scale = float(settings["length_scale"]) / self.speed
-        frames = np.ceil(np.exp(logw) * x_mask * length_scale).astype(np.int64)[0, 0]
+        frames = np.ceil(np.exp(logw) * x_mask * float(settings["length_scale"])).astype(np.int64)[0, 0]
+        frames[:len(ids)] = jenny_text.retime(frames[:len(ids)], self.speed)
+
+        # The pause before she speaks stays as measured, whatever her pace.
         frames[0] += int(lead_in)
 
         # The same text always sounds the same, so a cached phrase and a fresh one match.
