@@ -1047,8 +1047,9 @@ class Jenny(LocalVoice):
 
         return f"jenny:{model}:{self.speed}"
 
-    def _open(self, folder=None, sessions=None, phonemes=None):
-        """Her two graphs, checked against jenny.json, her alphabet and settings, and the phoneme reader."""
+    def _open(self, folder=None, sessions=None, phonemes=None, heteronyms=None):
+        """Her two graphs, checked against jenny.json, her alphabet and settings, and the phoneme reader.
+        [heteronyms] replaces spaCy's part-of-speech reading in tests."""
         import jenny_text
 
         folder = folder or self.folder or jenny_folder()
@@ -1080,9 +1081,21 @@ class Jenny(LocalVoice):
             raise ValueError(f"Jenny's graph_b takes {window} frames, not chunk + 2 x ctx "
                              f"({manifest['chunk']} + 2 x {manifest['ctx']}) as {JENNY_MANIFEST} says")
 
+        if phonemes is None:
+            backend = jenny_text.espeak_backend()
+            phonemes = jenny_text.espeak(backend)
+
+            # Her training read heteronyms by part of speech when jenny.json names the tagger it used.
+            if heteronyms is None and manifest.get("pos_model"):
+                heteronyms = jenny_text.heteronyms(manifest.get("punctuation", ""), manifest["pos_model"], backend)
+
+                if heteronyms is None:
+                    print(f"[JARVIS] Jenny reads words like 'read' and 'lives' by espeak alone: spaCy's "
+                          f"{manifest['pos_model']} is not installed (pip install -r requirements.txt).", flush=True)
+
         return {"encoder": encoder, "vocoder": vocoder, "max_tokens": max_tokens, "window": window,
                 "alphabet": {symbol: index for index, symbol in enumerate(manifest["symbols"])},
-                "settings": manifest, "phonemes": phonemes or jenny_text.espeak()}
+                "settings": manifest, "phonemes": phonemes, "heteronyms": heteronyms}
 
     def _sentence(self, text):
         import jenny_text
@@ -1090,6 +1103,10 @@ class Jenny(LocalVoice):
         model = self._model
         settings = model["settings"]
         phonemes = model["phonemes"](jenny_text.pre_phonemize(text))
+
+        # "She saves lives" and "Umer lives here" said differently, as in her training.
+        if model["heteronyms"]:
+            phonemes = model["heteronyms"](text, phonemes)
         limit = jenny_text.most_phonemes(model["max_tokens"], settings["add_blank"])
         rate = int(settings["sample_rate"])
         gap = np.zeros(int(rate * JENNY_PIECE_GAP_SECONDS), dtype=np.float32)

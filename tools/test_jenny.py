@@ -123,6 +123,89 @@ check(jenny_text.comb_notch(tone, 16, 0) is not None and np.allclose(jenny_text.
 check(jenny_text.comb_notch(np.zeros(0, dtype=np.float32), 16, 60).size == 0, "an empty sound stays empty")
 
 
+# ---- heteronyms: "she saves lives", "Umer lives here" ------------------------------------------
+# espeak and spaCy stood in for: espeak says "lives" one way after "the" (a noun) and another after "he",
+# "they" or "I have" (a verb); "am" differs only without stress (rhythm), so it is never touched.
+
+STRESS = "\u02c8"
+NOUN, VERB = "l" + STRESS + "aivz", "l" + STRESS + "ivz"
+
+
+class _Espeak:
+    def __init__(self):
+        self.asked = 0
+
+    def phonemize(self, lines, strip=True, njobs=1):
+        self.asked += 1
+        out = []
+
+        for line in lines:
+            *_, word = line.split()
+
+            if word == "lives":
+                word = NOUN if line.startswith("the ") else VERB
+            elif word == "am":
+                word = "am" if line.startswith("the ") else "\u0259m"
+            else:
+                word = STRESS + word
+
+            out.append("x " + word)
+
+        return out
+
+
+TAGS = {"saves": "VBZ", "lives": None, "Umer": "NNP", "she": "PRP", "here": "RB", "I": "PRP", "am": "VBP"}
+
+
+def _tagger(words):
+    tags = []
+
+    for index, word in enumerate(words):
+        if word == "lives":
+            tags.append("NNS" if index and words[index - 1] == "saves" else "VBZ")
+        else:
+            tags.append(TAGS.get(word, "XX"))
+
+    return tags
+
+
+speaker = _Espeak()
+resolve = jenny_text.heteronyms(";:,.!? ", "unused", backend=speaker, tagger=_tagger)
+check(resolve("She saves lives.", "\u0283i s" + STRESS + "eivz " + VERB + ".") ==
+      "\u0283i s" + STRESS + "eivz " + NOUN + ".", "'she saves lives': lives is a noun, said with a long i")
+check(resolve("Umer lives here", "umer " + NOUN + " h" + STRESS + "i\u0259") == "umer " + VERB + " h" + STRESS + "i\u0259",
+      "'Umer lives here': lives is a verb, said with a short i")
+check(resolve("Umer lives here", "umer " + VERB + " h" + STRESS + "i\u0259") == "umer " + VERB + " h" + STRESS + "i\u0259",
+      "a word espeak already said right is left alone")
+check(resolve("I am", "a\u026a \u0259m") == "a\u026a \u0259m", "a word that only changes rhythm ('am') is never touched")
+asked = speaker.asked
+resolve("She saves lives.", "\u0283i s" + STRESS + "eivz " + VERB + ".")
+check(speaker.asked == asked, "espeak is asked about each word once, then remembered")
+check(jenny_text.heteronyms(";:,.!? ", "no_such_model_xx", backend=speaker) is None,
+      "without spaCy or its model, there is no heteronym step: espeak's own reading is used")
+
+try:
+    import spacy  # noqa: F401
+
+    real_tagger = jenny_text.heteronyms(";:,.!?\u00a1\u00bf\u2014\u2026\"\u00ab\u00bb\u201c\u201d ", "en_core_web_md")
+except Exception as error:
+    real_tagger = None
+    print(f"SKIP heteronyms with spaCy and espeak for real ({error})")
+
+if real_tagger:
+    reader = jenny_text.espeak()
+    saves = real_tagger("She saves lives.", reader("she saves lives."))
+    lives = real_tagger("Umer lives here.", reader("umer lives here."))
+    check(saves.split()[-1].rstrip(".") != lives.split()[1],
+          f"for real: 'saves lives' ({saves.split()[-1]}) and 'Umer lives' ({lives.split()[1]}) are said differently")
+    have_read = real_tagger("I have read it.", reader("i have read it."))
+    please_read = real_tagger("Please read it.", reader("please read it."))
+    check(have_read.split()[2] != please_read.split()[1],
+          f"for real: 'I have read' ({have_read.split()[2]}) and 'please read' ({please_read.split()[1]}) differ")
+else:
+    print("SKIP heteronyms for real (spaCy's en_core_web_md is not installed)")
+
+
 # ---- her two graphs, stood in for -------------------------------------------------------------
 
 T_MAX, CHANNELS, CHUNK, CTX, HOP = 16, 4, 4, 2, 8
@@ -185,9 +268,10 @@ def _pack(folder, **changes):
     return folder
 
 
-def _jenny(folder, speed=1.0):
+def _jenny(folder, speed=1.0, heteronyms=None):
     voice = voices.Jenny(folder=folder, speed=speed)
-    ok = voice.load(folder=folder, sessions=(_Encoder(), _Vocoder()), phonemes=lambda text: text)
+    ok = voice.load(folder=folder, sessions=(_Encoder(), _Vocoder()), phonemes=lambda text: text,
+                    heteronyms=heteronyms)
     return voice, ok
 
 
@@ -208,6 +292,14 @@ with tempfile.TemporaryDirectory() as folder:
     check(voices.Jenny(folder=folder, speed=0.5).voice_id() != voices.Jenny(folder=folder).voice_id()
           and voice.voice_id().startswith("jenny:ffff"),
           "the cache tells her model and pace apart, so a new one is not mixed with the old")
+
+with tempfile.TemporaryDirectory() as folder:
+    seen = []
+    voice, _ = _jenny(_pack(folder), heteronyms=lambda text, phonemes: seen.append((text, phonemes)) or "oleh")
+    reread, _ = voice._sentence("Hello")
+    plain, _ = _jenny(_pack(tempfile.mkdtemp()))
+    check(seen == [("Hello", "hello")] and len(reread) == len(plain._sentence("oleh")[0]),
+          "her sentence is read with its capitals for the part of speech, and the reading is what she says")
 
 with tempfile.TemporaryDirectory() as folder:
     voice, _ = _jenny(_pack(folder, lead_in=3))
@@ -330,6 +422,8 @@ with tempfile.TemporaryDirectory() as work:
           and manifest["files"]["graph_b.onnx.data"] == hashlib.sha256(b"weights").hexdigest(),
           "the pack copies her files, the external weights included, each with its SHA-256")
     check(manifest["symbols"] == ["_", " ", "h", "e", "l"], "her alphabet comes from the MB repo, in order")
+    check(manifest["pos_model"] is None and manifest["punctuation"] == "",
+          "trained without the heteronym step (english_cleaners2): none in JARVIS either")
     check(manifest["seam_period"] == 16 and manifest["notch_q"] == 60 and manifest["lead_in"] == 8
           and manifest["length_scale"] == 1.1111 and manifest["chunk"] == 64 and manifest["ctx"] == 16,
           "her measured settings are written: seam 16, Q 60, lead-in 8, 90% pace, chunks of 64 with 16 either side")
@@ -344,6 +438,26 @@ with tempfile.TemporaryDirectory() as work:
             check(False, f"--address {bad!r} is refused")
         except SystemExit as error:
             check("--address" in str(error), f"--address {bad!r} is refused: only a word or two of letters")
+
+    with open(os.path.join(mb, "text", "symbols.py"), "w", encoding="utf-8") as handle:
+        handle.write("_pad = '_'\n_punctuation = ',. '\nsymbols = [_pad] + list(_punctuation) + list('hel')\n")
+
+    with open(os.path.join(mb, "text", "cleaners.py"), "w", encoding="utf-8") as handle:
+        handle.write("x = 1\n_SPACY_MODEL = \"en_core_web_md\"\n")
+
+    config["data"]["text_cleaners"] = ["english_cleaners3"]
+
+    with open(os.path.join(work, "config.json"), "w", encoding="utf-8") as handle:
+        json.dump(config, handle)
+
+    jenny_pack.main(["--onnx_dir", onnx, "--config", os.path.join(work, "config.json"), "--mb_repo", mb,
+                     "--out", out])
+
+    with open(os.path.join(out, voices.JENNY_MANIFEST), encoding="utf-8") as handle:
+        manifest = json.load(handle)
+
+    check(manifest["pos_model"] == "en_core_web_md" and manifest["punctuation"] == ",. ",
+          "trained with it (english_cleaners3): the same spaCy model and her punctuation are written")
 
     config["data"]["text_cleaners"] = ["basic_cleaners"]
 

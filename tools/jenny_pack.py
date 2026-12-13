@@ -20,6 +20,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -45,7 +46,7 @@ def sha256(path):
 
 
 def alphabet(mb_repo):
-    """Her symbols, in order, from MB_iSTFT_VITS's text/symbols.py."""
+    """(her symbols in order, her punctuation) from MB_iSTFT_VITS's text/symbols.py."""
     path = Path(mb_repo) / "text" / "symbols.py"
 
     if not path.exists():
@@ -53,10 +54,25 @@ def alphabet(mb_repo):
 
     found = {}
     exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), found)
-    return list(found["symbols"])
+    return list(found["symbols"]), str(found.get("_punctuation", ""))
 
 
-def settings_from(config, args, symbols):
+def pos_model(mb_repo, cleaners):
+    """The spaCy model her training tagged heteronyms with (english_cleaners3), from MB_iSTFT_VITS's
+    text/cleaners.py; None when she was trained without that step (english_cleaners2)."""
+    if "english_cleaners3" not in cleaners:
+        return None
+
+    path = Path(mb_repo) / "text" / "cleaners.py"
+    found = re.search(r"^_SPACY_MODEL\s*=\s*['\"]([A-Za-z0-9_]+)['\"]", path.read_text(encoding="utf-8"), re.MULTILINE)
+
+    if not found:
+        raise SystemExit(f"no _SPACY_MODEL in {path}: cannot tell which spaCy model her training used")
+
+    return found.group(1)
+
+
+def settings_from(config, args, symbols, punctuation):
     data, model = config["data"], config["model"]
     cleaners = data.get("text_cleaners") or []
 
@@ -69,6 +85,8 @@ def settings_from(config, args, symbols):
     return {
         "name": "Jenny (Dioco)",
         "symbols": symbols,
+        "punctuation": punctuation,
+        "pos_model": pos_model(args.mb_repo, cleaners),
         "sample_rate": int(data["sampling_rate"]),
         "hop": int(data["hop_length"]),
         "add_blank": bool(data.get("add_blank", True)),
@@ -108,7 +126,7 @@ def main(argv=None):
     with open(args.config, encoding="utf-8") as handle:
         config = json.load(handle)
 
-    manifest = settings_from(config, args, alphabet(args.mb_repo))
+    manifest = settings_from(config, args, *alphabet(args.mb_repo))
     out = args.out or voices.jenny_folder()
     os.makedirs(out, exist_ok=True)
     files = {}

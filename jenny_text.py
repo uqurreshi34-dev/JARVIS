@@ -13,10 +13,8 @@ training exactly, kept apart so it can be tested without one:
     retime          her pace, changed evenly across a sentence (JARVIS_JENNY_SPEED)
     comb_notch      removes the faint steady tones her vocoder leaves at every multiple of
                     sample_rate / seam period (1 kHz for her); measured and tuned 10 Dec 2026
-
-A part-of-speech fix for heteronyms ("read", "lives") was used in her training data
-(english_cleaners3). It needs spaCy and a 40 MB English model, so it is not done here: espeak's own
-reading is used, as Kokoro does.
+    heteronyms      "read", "lives" and the like said by their part of speech, as in her training
+                    (english_cleaners3), with spaCy's English model; espeak's own reading without it
 """
 
 import logging
@@ -68,8 +66,8 @@ def pre_phonemize(text):
     return _WHITESPACE.sub(" ", text).strip()
 
 
-def espeak():
-    """A function reading clean text into phonemes with espeak-ng, set as in her training."""
+def espeak_backend():
+    """espeak-ng (the library espeakng_loader ships), set as in her training."""
     import espeakng_loader
     from phonemizer.backend import EspeakBackend
     from phonemizer.backend.espeak.wrapper import EspeakWrapper
@@ -80,9 +78,121 @@ def espeak():
     quiet = logging.getLogger("jarvis.jenny.phonemizer")
     quiet.setLevel(logging.ERROR)
 
-    backend = EspeakBackend("en-us", preserve_punctuation=True, with_stress=True,
-                            language_switch="remove-flags", words_mismatch="ignore", logger=quiet)
+    return EspeakBackend("en-us", preserve_punctuation=True, with_stress=True,
+                         language_switch="remove-flags", words_mismatch="ignore", logger=quiet)
+
+
+def espeak(backend=None):
+    """A function reading clean text into phonemes with espeak-ng, set as in her training."""
+    backend = backend or espeak_backend()
     return lambda text: _WHITESPACE.sub(" ", backend.phonemize([text], strip=True, njobs=1)[0]).strip()
+
+
+# ---- heteronyms ------------------------------------------------------------------------------
+# Words spelled alike but said differently by part of speech ("she saves lives" and "Umer lives here",
+# "I have read it"), read as in her training (english_cleaners3). Nothing here lists words: spaCy tags
+# each word's part of speech, and espeak is asked how it says the word in a short phrase that forces
+# that part of speech. A word espeak says one way in every phrase is left exactly as espeak gave it.
+
+_CARRIERS = {
+    "NN": "the {}",
+    "JJ": "the {}",
+    "VBZ": "he {}",
+    "VBD": "I have {}",
+    "VBN": "I have {}",
+    "VBP": "they {}",
+    "VB": "they {}",
+}
+_TAG_ORDER = ("VBZ", "VBD", "VBN", "VBP", "VB", "NN", "JJ")
+_TOKEN = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?|\d+|[^\sA-Za-z\d]")
+_WORD = re.compile(r"^[A-Za-z]+(?:'[A-Za-z]+)?$")
+_PRIMARY_STRESS = "\u02c8"
+
+# Words whose readings are remembered; past this the memory starts again (a long run meets few new ones).
+_MOST_FORMS = 5000
+
+
+def _carrier_for(tag):
+    for prefix in _TAG_ORDER:
+        if tag.startswith(prefix):
+            return _CARRIERS[prefix]
+
+    return None
+
+
+def heteronyms(punctuation, model, backend=None, tagger=None):
+    """A function (text, phonemes) -> phonemes with heteronyms read by their part of speech, or None
+    when spaCy or its English [model] is not installed (espeak's own reading is used then).
+
+    [punctuation] is her alphabet's punctuation (stripped from a word's end when matching it);
+    [backend] and [tagger] (words -> Penn tags) replace espeak and spaCy in tests.
+    """
+    if tagger is None:
+        try:
+            import spacy
+            from spacy.tokens import Doc
+
+            nlp = spacy.load(model, exclude=["ner", "lemmatizer"])
+        except (ImportError, OSError):
+            return None
+
+        # The words kept whole, so each tag lines up with its word.
+        tagger = lambda words: [token.tag_ for token in nlp(Doc(nlp.vocab, words=list(words)))]
+
+    backend = backend or espeak_backend()
+    trailing = "".join(mark for mark in punctuation if mark != " ")
+    carriers = sorted(set(_CARRIERS.values()))
+    remembered = {}
+
+    def forms(word):
+        """{carrier: espeak's reading of [word] in that carrier}."""
+        key = word.lower()
+
+        if key not in remembered:
+            if len(remembered) >= _MOST_FORMS:
+                remembered.clear()
+
+            said = backend.phonemize([carrier.format(key) for carrier in carriers], strip=True, njobs=1)
+            remembered[key] = {carrier: out.split()[-1] for carrier, out in zip(carriers, said) if out.split()}
+
+        return remembered[key]
+
+    def resolve(text, phonemes):
+        words = _TOKEN.findall(to_ascii(text))
+        out = phonemes.split(" ")
+        cursor = 0
+
+        for word, tag in zip(words, tagger(words)):
+            if not _WORD.match(word):
+                continue
+
+            carrier = _carrier_for(tag)
+
+            if carrier is None:
+                continue
+
+            readings = forms(word)
+
+            # Only stressed readings count: "am" varies between phrases too (strong and weak), but that is
+            # rhythm, not meaning.
+            if (len(set(readings.values())) < 2 or carrier not in readings
+                    or not all(_PRIMARY_STRESS in reading for reading in readings.values())):
+                continue
+
+            want = readings[carrier]
+            known = set(readings.values())
+
+            for index in range(cursor, len(out)):
+                core = out[index].rstrip(trailing)
+
+                if core in known:
+                    out[index] = want + out[index][len(core):]
+                    cursor = index + 1
+                    break
+
+        return _WHITESPACE.sub(" ", " ".join(out))
+
+    return resolve
 
 
 def token_ids(phonemes, alphabet, add_blank=True):
