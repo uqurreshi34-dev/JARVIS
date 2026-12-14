@@ -2732,6 +2732,10 @@ so check for a break of structure against the trade first. The price is
 OANDA's mid quote at the moment it was read, shown with that time ("price
 41.99350 at 16:49:58 UK"): a reading, not a ticker, so a chart ticking beside
 it will have moved on.
+On the fifteen-minute page a four-hour line its own closes have broken
+does that side's job there: closes under a four-hour support make it
+resistance to sell from (wait for price to come back to it) and the buy
+waits to reclaim it, though the four-hour page waits for its own close.
 The figures: entry at the confirmation's close; stop `stop_atr` (1) ATR
 beyond the retest's wick; target `target_buffer_atr` (0.2) ATR short of the
 next line or look-left level, or `fallback_reward` (3) R with none in the way

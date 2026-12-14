@@ -543,6 +543,18 @@ def _stall_words(stalls, d, most=3):
     return ", ".join(said) + (f" and {len(stalls) - most} more" if len(stalls) > most else "")
 
 
+def _serves(candles, line, side, settle):
+    """Whether [line] does the job a [side] trade wants on these candles -- support for a buy, resistance for a
+    sell: its job ("role"), or these candles' own closes now broken through it that way since it formed. On
+    the fifteen-minute page a four-hour support that fifteen-minute closes have broken down is resistance to
+    sell from there, as the four-hour page will call it once a four-hour candle closes so -- silver's 42.338,
+    14 December 2026, where the fifteen-minute sell said "none" once its first retest had passed."""
+    if line.get("role") == ("low" if side == "buy" else "high"):
+        return True
+
+    return _settled_break_of(candles, line["price"], side, settle, _formed(candles, line)) is not None
+
+
 def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
     """(line, broke, returned, again): the line a [side] plan trades, of the [named] ones -- the support and
     resistance drawn: one broken recently and holding; else an old broken one price is back at now, doing
@@ -573,7 +585,7 @@ def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
     away = None
 
     for line in sorted(named, key=lambda line: abs(line["price"] - price)):
-        if line.get("role") != job:
+        if not _serves(candles, line, side, settle):
             continue
 
         # A broken line only -- a ceiling turned support (or a floor turned resistance), or one these candles
@@ -717,7 +729,7 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
             # The line still does this side's job (support for a buy): the next trade there is price coming
             # back to it -- the same plan the other page shows for it, never a far line (gold's fifteen-minute
             # page, 10 December 2026, said the sell had passed while the four-hour page waited for its retest).
-            if line.get("role") == ("low" if side == "buy" else "high"):
+            if _serves(candles, line, side, settle):
                 back = _return_to(candles, line["price"], side, price, chosen["touch_atr"] * atr, settle,
                                   _formed(candles, line))
 
@@ -727,11 +739,13 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
                 plans[side] = side_plan(side, line, candles, atr, rsis, lines, chosen, None, d, line_atr, back,
                                         zones=left, again=back is None)
             else:
-                ahead = [other for other in lines if _beyond(other["price"], max(price, gone["line"]) if side == "buy"
-                                                             else min(price, gone["line"]), side)]
-                following = min(ahead, key=lambda other: abs(other["price"] - price)) if ahead else None
-                plans[side] = (side_plan(side, following, candles, atr, rsis, lines, chosen, None, d, line_atr,
-                                         zones=left) if following else None)
+                # The line no longer does this side's job: the plan is chosen again from the other named lines by
+                # the same rules -- their jobs and these candles' closes -- never the nearest line by place alone.
+                others = [other for other in named if other["price"] != line["price"]]
+                following, broke_next, back_next, again_next = _choose_line(side, price, others, candles, chosen,
+                                                                            atr, settle)
+                plans[side] = (side_plan(side, following, candles, atr, rsis, lines, chosen, broke_next, d, line_atr,
+                                         back_next, left, again_next) if following else None)
             passed = {"line": gone["line"], "entry": gone["entry"], "stop": gone["stop"], "target": gone["target"],
                       "ratio": gone["ratio"], "worth": gone["worth"], "rsi": gone["rsi"], "rsi_ok": gone["rsi_ok"],
                       "when": _uk(candles[gone["confirmed"]][0] + timedelta(

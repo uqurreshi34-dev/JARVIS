@@ -539,6 +539,39 @@ check(again_silver["buy"]["stage"] == "confirm" and abs(again_silver["buy"]["lin
       f"a break and reclaim after the floor formed still counts: the retest, waiting for confirmation"
       f" ({again_silver['headline'][:140]})")
 
+# Silver's fifteen-minute page, 14 December 2026: fifteen-minute closes broke the four-hour 42.338 floor down, a
+# sell was retested, confirmed and passed, and price slid on. The four-hour floor is still support on four-hour
+# closes, but on these candles it is broken down -- so the next sell there is price coming back up to it, not
+# "none"; and the buy waits for a fifteen-minute close back over it.
+afternoon = [42.7 + (0.03 if index % 2 else -0.03) for index in range(30)]
+for start_at, end_at, count in ((42.7, 42.45, 5), (42.45, 42.2, 4), (42.2, 42.34, 4), (42.34, 42.17, 3), (42.17, 41.94, 8)):
+    afternoon += [start_at + (end_at - start_at) * (step + 1) / count for step in range(count)]
+silver_quarters, previous = [], afternoon[0]
+for index, closed_at in enumerate(afternoon):
+    silver_quarters.append((START + timedelta(days=104, minutes=15 * index), previous, max(previous, closed_at) + 0.02,
+                            min(previous, closed_at) - 0.02, closed_at))
+    previous = closed_at
+silver_four = tp.plan(silver_dec, 41.943, defaults, SILVER)
+silver_page = tp.plan(silver_quarters, 41.943, tp.entry_chosen(defaults), SILVER, lines=silver_four["levels"],
+                      line_atr=silver_four["atr"], lines_from="4-hour",
+                      named=(silver_four["support"], silver_four["resistance"]), zones=silver_four["look_left"])
+check(silver_page["sell"] and silver_page["sell"]["stage"] == "retest" and abs(silver_page["sell"]["line"] - 42.33775) < 0.001
+      and "Sell plan: wait for price to come back to 42.33775, which it broke down through" in silver_page["headline"],
+      f"fifteen-minute closes under the four-hour floor: the sell waits for price to come back to it"
+      f" ({silver_page['headline'][-200:]})")
+check(silver_page["buy"]["stage"] == "break" and "Buy plan: wait for a 15-minute close above 42.33775" in silver_page["headline"]
+      and silver_four["sell"]["stage"] == "break" and "Sell plan: wait for a 4-hour close below 42.33775" in silver_four["headline"],
+      "the buy waits to reclaim it on fifteen-minute closes, and the four-hour page still waits for its own close below")
+flipped_quarters = [(when, 2 * 42.33775 - o, 2 * 42.33775 - l, 2 * 42.33775 - h, 2 * 42.33775 - c)
+                    for when, o, h, l, c in silver_quarters]
+ceiling_line = dict(silver_floor, kind="high", role="high", swings=[])
+mirror_page = tp.plan(flipped_quarters, 2 * 42.33775 - 41.943, tp.entry_chosen(defaults), SILVER, lines=[ceiling_line],
+                      line_atr=silver_four["atr"], lines_from="4-hour", named=(None, ceiling_line["price"]))
+check(mirror_page["buy"] and mirror_page["buy"]["stage"] == "retest"
+      and "Buy plan: wait for price to come back to 42.33775, which it broke up through" in mirror_page["headline"],
+      f"the mirror: fifteen-minute closes over a four-hour ceiling, the buy waits for price to come back to it"
+      f" ({mirror_page['headline'][-160:]})")
+
 # The same rules on a market priced in single figures: lines, figures and words to its own decimals.
 gas_rows = [(o / 1000, h / 1000, l / 1000, c / 1000) for o, h, l, c in zigzag(low=3010, high=3090, wick=2)]
 gas = tp.plan(made(gas_rows + [(3.05, 3.052, 3.046, 3.05)]), 3.05, chosen,
