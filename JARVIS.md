@@ -2726,6 +2726,12 @@ floor never broken since it formed is a bounce, not a retest. The line still
 to break is chosen by its job and these candles' closes, not by which side
 of it price is this minute: price poking under a support no close has
 broken has the sell waiting for that close and the buy for the resistance.
+A retest that is the `warn_visit`th (3) return to its line since the break,
+or later, carries a warning: a level hit again and again tends to give way,
+so check for a break of structure against the trade first. The price is
+OANDA's mid quote at the moment it was read, shown with that time ("price
+41.99350 at 16:49:58 UK"): a reading, not a ticker, so a chart ticking beside
+it will have moved on.
 The figures: entry at the confirmation's close; stop `stop_atr` (1) ATR
 beyond the retest's wick; target `target_buffer_atr` (0.2) ATR short of the
 next line or look-left level, or `fallback_reward` (3) R with none in the way

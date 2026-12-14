@@ -823,7 +823,10 @@ class TradePlanPanel(QWidget):
         shown = plan or self._plan
         self._title.setText(f"{shown['instrument'].upper()}  /  {shown['timeframe'].upper()} PLAN"
                             if plan else f"{shown['instrument'].upper()}  /  ENTRY CANDLES")
-        price = _price(shown["price"], shown["decimals"]) + ("" if shown["live"] else " (market closed: last close)")
+        # The price as OANDA quoted it when read, with the time: a reading, so a chart ticking beside it moves on.
+        price = (_price(shown["price"], shown["decimals"])
+                 + (f" at {shown['price_at']} UK" if shown.get("live") and shown.get("price_at") else "")
+                 + ("" if shown["live"] else " (market closed: last close)"))
         self._subtitle.setText(f"{shown['symbol']}  -  price {price}  -  ATR {_indicator(shown['atr'])}"
                                f"  -  last candle closed {shown['read']} UK ({shown.get('read_utc', '')})"
                                f"  -  the one forming closes {shown['next_close']} UK")

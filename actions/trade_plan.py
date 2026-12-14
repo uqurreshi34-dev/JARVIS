@@ -133,6 +133,9 @@ DEFAULTS = {
     # level on the way named as a warning -- price stalled there before, so watch it there (Umer's choice, 10
     # December 2026). "level": short of the first line or level in the way, as a trader takes profit there.
     "target_mode": "reward",
+    # A retest that is this many returns to the line since its break, or more, is warned of: a level hit again
+    # and again with no break of structure the other way tends to give way (Umer's third-touch rule).
+    "warn_visit": 3,
     # Under this reward : risk, the plan says skip.
     "min_reward": 2.0,
     # With no line in the way, the target is this many times the risk.
@@ -527,7 +530,10 @@ def side_plan(side, line, candles, atr, rsis, lines, chosen, broke=None, decimal
         "confirmed": confirmed, "passed": None,
         # Price back at an old broken line: this visit is the retest. "visit": which return since the break
         # (1 the first), None when the break is off these candles.
-        "returned": {"visit": returned["visit"]} if returned is not None else None,
+        # "worn": the [warn_visit]th return or later -- the third-touch rule says check structure first.
+        "returned": ({"visit": returned["visit"],
+                      "worn": bool(returned["visit"]) and returned["visit"] >= chosen["warn_visit"]}
+                     if returned is not None else None),
     }
 
 
@@ -778,6 +784,19 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
     }
 
 
+def _worn_words(side_plan_):
+    """The third-touch warning for a retest that is the [warn_visit]th return to its line or later; "" if not."""
+    returned = side_plan_.get("returned") or {}
+
+    if not returned.get("worn"):
+        return ""
+
+    against = "down" if side_plan_["side"] == "buy" else "up"
+    return (f" Warning: return {returned['visit']} to {side_plan_['line']:,.{side_plan_['decimals']}f} since its break --"
+            f" a level hit again and again tends to give way: check for a break of structure {against} before"
+            f" trusting it.")
+
+
 def _waiting_for(side_plan_, timeframe=""):
     said = _stage_words(side_plan_, timeframe)
 
@@ -907,14 +926,15 @@ def _verdict(plans, price, support, resistance, chosen, market, settle=0.0, line
         return side, (f"{side.title()} setup confirmed at {found['line']:,.{d}f}: in near {found['entry']:,.{d}f}, stop"
                       f" {found['stop']:,.{d}f}, target {found['target']:,.{d}f}, {found['ratio']:.2f} : 1."
                       + (f" On the way price stalled at {_stall_words(found['stalls'], d)}: watch there."
-                         if found.get("stalls") else ""))
+                         if found.get("stalls") else "") + _worn_words(found))
 
     name = market["name"]
     timeframe = GRANULARITY_WORDS.get(chosen["granularity"], "")
     # A line's job is settled by closes on the chart it was drawn on: four-hour lines by four-hour closes.
     where = _where(name, price, [line for line in (support, resistance) if line], lines_from or timeframe, settle, d)
 
-    waits = [f"{side.title()} plan: wait for {_waiting_for(plans[side], timeframe)}." if plans[side] else
+    waits = [f"{side.title()} plan: wait for {_waiting_for(plans[side], timeframe)}." + _worn_words(plans[side])
+             if plans[side] else
              f"{side.title()} plan: none -- no line {'above' if side == 'buy' else 'below'} the price to break"
              + _gone_words(plans.get(side + "_passed"), side, d) + "."
              for side in ("buy", "sell") if plans[side] or plans.get(side + "_passed") or support or resistance]
@@ -1000,14 +1020,16 @@ def read(command, client=None):
         raise PlanError("OANDA sent no candles")
 
     try:
-        bid, ask, _when = client.price(instrument)
+        bid, ask, when = client.price(instrument)
         price, live = (bid + ask) / 2, True
     except oanda.OandaError:
-        price, live = candles[-1][4], False
+        price, live, when = candles[-1][4], False, None
 
     market = {"name": details.get("display_name") or spoken.title(), "instrument": instrument,
               "decimals": int(details.get("price_decimals", 2)), "spoken": spoken}
     found = plan(candles, price, chosen, market, live)
+    # When OANDA quoted that price: a reading, not a live ticker -- a chart ticking on beside it moves on.
+    found["price_at"] = _uk(when, "%H:%M:%S") if live and when else None
     found["forming"] = _forming(client, instrument, chosen["granularity"], chosen["utc_candles"],
                                 chosen["mid_prices"])
     found["entry"], found["entry_error"] = None, None
@@ -1044,6 +1066,7 @@ def entry_plan(client, found, chosen, market, price, live):
     shown = plan(candles, price, shorter, market, live, lines=found["levels"], line_atr=found["atr"],
                  lines_from=found["timeframe"], named=(found["support"], found["resistance"]),
                  zones=found.get("look_left", ()))
+    shown["price_at"] = found.get("price_at")
     shown["forming"] = _forming(client, market["instrument"], shorter["granularity"], chosen["utc_candles"],
                                 chosen["mid_prices"])
     return shown

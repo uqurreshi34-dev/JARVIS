@@ -352,6 +352,22 @@ check(again["buy"] and again["buy"]["stage"] == "confirm" and again["buy"]["line
       and again["buy"]["returned"]["visit"] == 2 and "its second return" in again["headline"],
       f"an earlier retest that confirmed and passed does not make this return passed: second return, waiting"
       f" ({again['headline'][-160:]})")
+check(not again["buy"]["returned"]["worn"] and "Warning: return" not in again["headline"],
+      "a second return carries no third-touch warning")
+# The third return since the break: Umer's third-touch rule -- a level hit again and again tends to give way.
+third = rally_and_back(trapped + [(ceiling + 3, ceiling + 14, ceiling + 1, ceiling + 12)], ceiling + 90, ceiling + 30) \
+    + [(ceiling + 30, ceiling + 31, ceiling - 2, ceiling + 3)]
+worn = tp.plan(made(third), ceiling - 1, chosen, GOLD)
+check(worn["buy"]["returned"]["visit"] == 3 and worn["buy"]["returned"]["worn"]
+      and f"Warning: return 3 to {ceiling:,.2f} since its break" in worn["headline"]
+      and "check for a break of structure down" in worn["headline"],
+      f"the third return is warned of: check structure before trusting it ({worn['headline'][-200:]})")
+check(tp.plan(made(trapped), ceiling - 1, dict(chosen, warn_visit=2), GOLD)["buy"]["returned"]["worn"],
+      "the warning starts at the return set in warn_visit, not a number written in")
+worn_sell = tp.plan(made([(2 * 4050 - o, 2 * 4050 - l, 2 * 4050 - h, 2 * 4050 - c) for o, h, l, c in third]),
+                    2 * 4050 - (ceiling - 1), chosen, GOLD)
+check(worn_sell["sell"]["returned"]["worn"] and "check for a break of structure up" in worn_sell["headline"],
+      "selling, the mirror: the third return to a broken floor is warned of too")
 # A four-hour close more than the buffer under it: the line is resistance again, and no buy retest.
 closed_under = back + [(ceiling + 3, ceiling + 4, ceiling - 12, ceiling - 10)]
 under = tp.plan(made(closed_under), ceiling - 10, chosen, GOLD)
@@ -710,6 +726,14 @@ for name, found in (("wait", tp.plan(range_candles, 4050.0, chosen, GOLD)),
 check("NATURAL GAS" in panel._title.text() and "4-HOUR" in panel._title.text() and "3.050" in panel._subtitle.text()
       and "last candle closed" in panel._subtitle.text() and "the one forming closes" in panel._subtitle.text(),
       "titled with the market, the timeframe, its price, when the last candle closed and when the forming one will")
+quoted = tp.read("shall i buy or sell gold", Oanda(range_candles, entry_rows=made15(quarter)))
+panel._on_plan(quoted)
+check(quoted["price_at"] == tp._uk(START, "%H:%M:%S") and quoted["entry"]["price_at"] == quoted["price_at"]
+      and f"at {quoted['price_at']} UK" in panel._subtitle.text(),
+      f"the price is said with the moment OANDA quoted it, on both pages: a reading, not a ticker"
+      f" ({panel._subtitle.text()[:80]})")
+shut = tp.read("shall i buy or sell gold", Oanda(range_candles, open_market=False))
+check(shut["price_at"] is None, "with the market shut, the last close is said as such, with no quote time")
 
 both = tp.read("shall i buy or sell gold", Oanda(range_candles, entry_rows=made15(quarter)))
 panel._on_plan(both)
