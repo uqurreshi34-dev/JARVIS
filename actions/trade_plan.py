@@ -276,18 +276,34 @@ def _beyond(value, line, side):
     return value > line if side == "buy" else value < line
 
 
-def _break_of(candles, line, side, window, settle=0.0):
+def _formed(candles, line):
+    """The index of the candle at [line]'s last swing -- the moment it became a line -- or -1 when it formed
+    before these candles (a four-hour line on the fifteen-minute page) or has no swings (your own lines). Read
+    from the swings' own times, so it holds for every market and every page."""
+    times = [when for when, _price in line.get("swings") or []]
+
+    if not times:
+        return -1
+
+    made = max(times)
+    return max((index for index, candle in enumerate(candles) if _ms(candle[0]) <= made), default=-1)
+
+
+def _break_of(candles, line, side, window, settle=0.0, formed=-1):
     """The index of a close through [line] by more than [settle], in the last [window] candles, that has held
     since -- no close back through it by more than [settle] -- or None. The break buffer, as chart_lines.role()
     reads a break: a close a point past the line is a test of it, not a break, and does not restart the break's
     clock either (silver's 60.072 close, 0.046 under its broken 60.118 floor, 8 October 2026)."""
-    broke = _settled_break_of(candles, line, side, settle)
+    broke = _settled_break_of(candles, line, side, settle, formed)
     return broke if broke is not None and broke >= max(1, len(candles) - window) else None
 
 
-def _settled_break_of(candles, line, side, settle):
+def _settled_break_of(candles, line, side, settle, formed=-1):
     """The index of the close that last broke [line] the [side] way by more than [settle] -- the first close
-    past it after the last one settled on the other side -- or None if these candles do not show it."""
+    past it after the last one settled on the other side -- or None if these candles do not show it, or show it
+    only at or before candle [formed] (_formed()), when the line did not yet exist. Silver's 42.338 floor, made
+    of the lows of 2 and 11 December 2026, was taken as broken upward on 26 November, when price merely rose
+    through where it would later be -- and a bounce off it was called a retest (14 December 2026)."""
     sign = 1 if side == "buy" else -1
     closes = [candle[4] for candle in candles]
     other = next((index for index in range(len(closes) - 1, -1, -1) if sign * (closes[index] - line) < -settle), None)
@@ -295,7 +311,8 @@ def _settled_break_of(candles, line, side, settle):
     if other is None:
         return None
 
-    return next((index for index in range(other + 1, len(closes)) if sign * (closes[index] - line) > settle), None)
+    broke = next((index for index in range(other + 1, len(closes)) if sign * (closes[index] - line) > settle), None)
+    return broke if broke is not None and broke > formed else None
 
 
 def _reaches(candle, line, side, touch):
@@ -305,7 +322,7 @@ def _reaches(candle, line, side, touch):
     return candle[3] <= line + touch and candle[2] >= line - touch
 
 
-def _return_to(candles, line, side, price, touch, settle):
+def _return_to(candles, line, side, price, touch, settle, formed=-1):
     """Price back at an old broken line that still does the job a [side] trade wants -- support for a buy,
     resistance for a sell -- as a retest, however long ago the break: {"from", "broke", "visit"}, or None.
 
@@ -313,7 +330,7 @@ def _return_to(candles, line, side, price, touch, settle):
     last one), or None when only the price now is back at it. Only this visit counts: an earlier dip that
     touched the line and left is history, so the plan does not call this return "passed" because of it (gold,
     4 December 2026). "broke": the break's index if these candles show it. "visit": which return to the line
-    this is since the break (None when the break is off these candles)."""
+    this is since the break (None when the break is off these candles). [formed]: see _settled_break_of()."""
     start = None
 
     for index in range(len(candles) - 1, -1, -1):
@@ -327,7 +344,7 @@ def _return_to(candles, line, side, price, touch, settle):
     if start is None and abs(price - line) > touch:
         return None
 
-    broke = _settled_break_of(candles, line, side, settle)
+    broke = _settled_break_of(candles, line, side, settle, formed)
     visit = None
 
     # The break candle's own wick is not a return to the line.
@@ -540,7 +557,7 @@ def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
     behind.sort(key=lambda line: abs(line["price"] - price))
 
     for line in behind:
-        broke = _break_of(candles, line["price"], side, window, settle)
+        broke = _break_of(candles, line["price"], side, window, settle, _formed(candles, line))
 
         if broke is not None:
             return line, broke, None, False
@@ -556,8 +573,8 @@ def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
         # A broken line only -- a ceiling turned support (or a floor turned resistance), or one these candles
         # show broken. A support never broken is a bounce, not a retest, and is not traded.
         broken = (line.get("kind") not in (None, job)
-                  or _settled_break_of(candles, line["price"], side, settle) is not None)
-        returned = _return_to(candles, line["price"], side, price, touch, settle)
+                  or _settled_break_of(candles, line["price"], side, settle, _formed(candles, line)) is not None)
+        returned = _return_to(candles, line["price"], side, price, touch, settle, _formed(candles, line))
 
         if returned is not None and broken:
             return line, None, returned, False
@@ -568,7 +585,28 @@ def _choose_line(side, price, named, candles, chosen, atr=0.0, settle=0.0):
     if away is not None:
         return away, None, None, True
 
-    ahead = [line for line in named if _beyond(line["price"], price, side)]
+    other = "sell" if side == "buy" else "buy"
+
+    def to_break(line):
+        """Whether [line] is still for this side to break, by its job and by these candles' closes."""
+        if not line.get("role"):
+            return _beyond(line["price"], price, side)
+
+        formed = _formed(candles, line)
+
+        # Doing the other job (resistance, for a buy): to break, unless these candles' closes already have.
+        if line["role"] != job:
+            return _settled_break_of(candles, line["price"], side, settle, formed) is None
+
+        # Doing this side's job (support, for a buy): to break only when these candles' closes have broken it
+        # the other way and price is beyond it -- a reclaim, as fifteen-minute closes under a four-hour support.
+        return (not _beyond(price, line["price"], side)
+                and _settled_break_of(candles, line["price"], other, settle, formed) is not None)
+
+    # By its job and these candles' closes, not by which side of it the price is this minute: price poking under
+    # a support no close has broken leaves the sell waiting for that close and the buy for the resistance above,
+    # not a buy waiting to close back over a support never lost (silver's 42.338, 14 December 2026).
+    ahead = [line for line in named if to_break(line)]
     return ((min(ahead, key=lambda line: abs(line["price"] - price)), None, None, False) if ahead
             else (None, None, None, False))
 
@@ -674,7 +712,8 @@ def plan(candles, price, chosen, market, live=True, lines=None, line_atr=None, l
             # back to it -- the same plan the other page shows for it, never a far line (gold's fifteen-minute
             # page, 10 December 2026, said the sell had passed while the four-hour page waited for its retest).
             if line.get("role") == ("low" if side == "buy" else "high"):
-                back = _return_to(candles, line["price"], side, price, chosen["touch_atr"] * atr, settle)
+                back = _return_to(candles, line["price"], side, price, chosen["touch_atr"] * atr, settle,
+                                  _formed(candles, line))
 
                 if back is not None and back["from"] is not None and back["from"] <= gone["confirmed"]:
                     back = None

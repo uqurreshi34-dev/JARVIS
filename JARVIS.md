@@ -2719,7 +2719,13 @@ trade's side waits for price to come back to it, on every page -- and so
 does a setup there that has passed -- so the four-hour and fifteen-minute
 pages agree and never send a plan to a far line. Each look-left level is
 measured by the ATR of the chart it was found on, so a fifteen-minute shelf
-near a four-hour line is still warned of.
+near a four-hour line is still warned of. A break only counts after the
+line formed (its last swing, read from the swings' own times): price rising
+through a price before the lows that make a floor there is no break, so a
+floor never broken since it formed is a bounce, not a retest. The line still
+to break is chosen by its job and these candles' closes, not by which side
+of it price is this minute: price poking under a support no close has
+broken has the sell waiting for that close and the buy for the resistance.
 The figures: entry at the confirmation's close; stop `stop_atr` (1) ATR
 beyond the retest's wick; target `target_buffer_atr` (0.2) ATR short of the
 next line or look-left level, or `fallback_reward` (3) R with none in the way

@@ -490,6 +490,39 @@ check(all(zone.get("atr") for zone in evening_page["look_left"])
               if zone["from"] == "15-minute"),
       "every look-left level carries the ATR of the chart it was found on")
 
+# Silver, 14 December 2026: its 42.338 floor is the lows of 2 and 11 December. Price rising through that price on
+# 26 November, before either low, is no break of a line that did not yet exist -- so price at the floor today is
+# a bounce, not a retest, and is not traded as one; the sell waits for a four-hour close below it, and the buy
+# for the resistance above, not for a close back over a support never lost.
+SILVER = {"name": "Silver", "instrument": "XAG_USD", "decimals": 5}
+with open(ROOT / "tools" / "fixtures" / "silver-4h-2026-12-14.csv", encoding="utf-8") as handle:
+    silver_dec = [(datetime.strptime("2026 " + row["start (UK)"], "%Y %d %b %H:%M").replace(tzinfo=timezone.utc),
+                   float(row["open"]), float(row["high"]), float(row["low"]), float(row["close"]))
+                  for row in csv.DictReader(handle)]
+
+floor_dec = tp.plan(silver_dec, 42.167, defaults, SILVER)
+silver_floor = next(line for line in floor_dec["levels"] if abs(line["price"] - 42.33775) < 0.001)
+check(abs(floor_dec["support"] - 42.33775) < 0.001 and silver_floor["role"] == "low"
+      and silver_dec[tp._formed(silver_dec, silver_floor)][0].strftime("%d %b %H:%M") == "11 Dec 02:00",
+      "silver's floor is a line from its second low, 11 December, read from its own swings")
+check(floor_dec["verdict"] == "wait" and "setup confirmed" not in floor_dec["headline"]
+      and not (floor_dec["buy"] and floor_dec["buy"].get("returned")),
+      f"price at a floor never broken since it formed: a bounce, no buy setup ({floor_dec['headline'][:120]})")
+check(floor_dec["sell"]["stage"] == "break" and abs(floor_dec["sell"]["line"] - 42.33775) < 0.001
+      and "Sell plan: wait for a 4-hour close below 42.33775" in floor_dec["headline"],
+      "the sell waits for a four-hour close below the floor, though price pokes under it now")
+check(floor_dec["buy"]["stage"] == "break" and abs(floor_dec["buy"]["line"] - floor_dec["resistance"]) < 0.001
+      and "Buy plan: wait for a 4-hour close above 47.28425" in floor_dec["headline"],
+      f"and the buy waits for the resistance above, not a close back over a support never lost")
+# A close under the floor by more than the buffer, after it formed, then one back over it: a real break and
+# reclaim, so the buy waits on the retest there.
+reclaimed = silver_dec + [(silver_dec[-1][0] + timedelta(hours=4 * (step + 1)), *row) for step, row in
+                          enumerate([(42.8, 42.85, 41.85, 41.9), (41.9, 42.75, 41.85, 42.7), (42.7, 42.75, 42.3, 42.42)])]
+again_silver = tp.plan(reclaimed, 42.40, defaults, SILVER)
+check(again_silver["buy"]["stage"] == "confirm" and abs(again_silver["buy"]["line"] - 42.33775) < 0.001,
+      f"a break and reclaim after the floor formed still counts: the retest, waiting for confirmation"
+      f" ({again_silver['headline'][:140]})")
+
 # The same rules on a market priced in single figures: lines, figures and words to its own decimals.
 gas_rows = [(o / 1000, h / 1000, l / 1000, c / 1000) for o, h, l, c in zigzag(low=3010, high=3090, wick=2)]
 gas = tp.plan(made(gas_rows + [(3.05, 3.052, 3.046, 3.05)]), 3.05, chosen,
