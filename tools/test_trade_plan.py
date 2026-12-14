@@ -562,6 +562,9 @@ check(silver_page["sell"] and silver_page["sell"]["stage"] == "retest" and abs(s
 check(silver_page["buy"]["stage"] == "break" and "Buy plan: wait for a 15-minute close above 42.33775" in silver_page["headline"]
       and silver_four["sell"]["stage"] == "break" and "Sell plan: wait for a 4-hour close below 42.33775" in silver_four["headline"],
       "the buy waits to reclaim it on fifteen-minute closes, and the four-hour page still waits for its own close below")
+check(f"Sell plan: wait for a 4-hour close below 42.33775 -- target {silver_four['sell']['target']:,.5f}; nothing on the way"
+      in silver_four["headline"] and "-- target" in silver_page["headline"].split("Sell plan:")[1],
+      f"every plan names its target, even with nothing on the way ({silver_four['headline'][-90:]})")
 flipped_quarters = [(when, 2 * 42.33775 - o, 2 * 42.33775 - l, 2 * 42.33775 - h, 2 * 42.33775 - c)
                     for when, o, h, l, c in silver_quarters]
 ceiling_line = dict(silver_floor, kind="high", role="high", swings=[])

@@ -2742,7 +2742,8 @@ next line or look-left level, or `fallback_reward` (3) R with none in the way
 -- with `target_mode` "level". The default, `target_mode` "reward", is always
 `fallback_reward` (3) times the risk, with every line and look-left level
 between entry and target named as a warning ("on the way price stalled at
-3,727 (4-hour), 3,792: watch there"), on both pages. A candle counts as
+3,727 (4-hour), 3,792: watch there"), on both pages; with nothing on the
+way the target is still said ("nothing on the way"). A candle counts as
 reaching a line only if its range reaches it, so candles wholly under a
 support are no visit to it.
 Look left: every level price turned at twice or more (`zone_peak_atr`, 1 ATR,

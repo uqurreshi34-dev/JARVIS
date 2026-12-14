@@ -821,6 +821,9 @@ def _waiting_for(side_plan_, timeframe=""):
     elif side_plan_["stage"] != "passed" and side_plan_.get("stalls"):
         said += (f" -- target {side_plan_['target']:,.{side_plan_['decimals']}f}; on the way price stalled at"
                  f" {_stall_words(side_plan_['stalls'], side_plan_['decimals'])}: watch there")
+    elif side_plan_["stage"] != "passed":
+        # The target is said whether or not anything stands on the way, so every plan names where it aims.
+        said += f" -- target {side_plan_['target']:,.{side_plan_['decimals']}f}; nothing on the way"
 
     gone = side_plan_.get("passed")
 
