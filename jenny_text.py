@@ -6,7 +6,8 @@ allows commercial use, with the voice called "Jenny" and, where practical, "Jenn
 Nothing here loads a model: voices.Jenny does that. This module is the part that must match her
 training exactly, kept apart so it can be tested without one:
 
-    pre_phonemize   the text clean-up done before espeak, as in her training (english_cleaners2)
+    pre_phonemize   the text clean-up done before espeak, as in her training (english_cleaners2),
+                    after money is spelled out ("$2.50" -> "2 dollars and 50 cents")
     espeak          the phonemizer settings she was trained with
     token_ids       phonemes -> her alphabet's numbers, with the blanks between them
     split           phonemes too long for one pass cut into pieces, at a pause where possible
@@ -54,9 +55,49 @@ def to_ascii(text):
     return text.encode("ascii", "ignore").decode("ascii")
 
 
+# ---- money --------------------------------------------------------------------------------------
+# espeak reads "$2" as "dollar two", and the ASCII step drops "\u00a3", so an amount with a currency sign
+# is spelled out first: "$2" -> "2 dollars", "\u00a33.50" -> "3 pounds and 50 pence", "$2 million" ->
+# "2 million dollars". Each sign's words: (one, many, one hundredth, many hundredths).
+_MONEY_WORDS = {
+    "$": ("dollar", "dollars", "cent", "cents"),
+    "\u00a3": ("pound", "pounds", "penny", "pence"),
+    "\u20ac": ("euro", "euros", "cent", "cents"),
+}
+_MONEY = re.compile(r"([%s])(\d+(?:,\d{3})*)(?:\.(\d+))?(?:\s+(thousand|million|billion|trillion)\b)?"
+                    % "".join(_MONEY_WORDS), re.ASCII | re.IGNORECASE)
+
+
+def _spell_money(match):
+    one, many, hundredth, hundredths = _MONEY_WORDS[match.group(1)]
+    whole, fraction, scale = match.group(2), match.group(3), match.group(4)
+
+    if scale:
+        parts = [f"{whole}{'.' + fraction if fraction else ''} {scale} {many}"]
+    elif fraction is not None and len(fraction) > 2:
+        parts = [f"{whole}.{fraction} {many}"]
+    else:
+        parts = []
+        if fraction is None or int(whole.replace(",", "")):
+            parts.append(f"{whole} {one if whole == '1' else many}")
+
+        small = int(fraction.ljust(2, "0")) if fraction else 0
+        if small:
+            parts.append(f"{small} {hundredth if small == 1 else hundredths}")
+
+    said = " and ".join(parts) or f"0 {many}"
+    before = match.string[match.start() - 1:match.start()]
+    return (" " if before.isascii() and before.isalnum() else "") + said
+
+
+def spell_money(text):
+    """[text] with each amount after a currency sign said in words, the way people say it."""
+    return _MONEY.sub(_spell_money, str(text))
+
+
 def pre_phonemize(text):
-    """Everything done to the text before espeak reads it, in her training's order."""
-    text = to_ascii(text).lower()
+    """Everything done to the text before espeak reads it, in her training's order (money first)."""
+    text = to_ascii(spell_money(text)).lower()
 
     for pattern, replacement in _ABBREVIATIONS:
         text = pattern.sub(replacement, text)

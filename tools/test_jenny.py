@@ -77,6 +77,22 @@ check(jenny_text.to_ascii("\u201cHi\u201d \u2014 it\u2019s 20\u00b0\u2026") == "
       "curly quotes, dashes, the degree sign and the ellipsis become what she knows")
 check(jenny_text.to_ascii("caf\u00e9 na\u00efve") == "cafe naive", "accents are dropped, the letters kept")
 
+money = {
+    "It costs $2.": "it costs 2 dollars.",
+    "Only $1 left": "only 1 dollar left",
+    "$2.50 each": "2 dollars and 50 cents each",
+    "\u00a33.50 and \u20ac5": "3 pounds and 50 pence and 5 euros",
+    "\u00a30.50": "50 pence",
+    "$0.01 or $1.5": "1 cent or 1 dollar and 50 cents",
+    "$2.00": "2 dollars",
+    "$1,250,000": "1,250,000 dollars",
+    "$2.5 million and \u00a33 Billion": "2.5 million dollars and 3 billion pounds",
+    "pi is $3.14159": "pi is 3.14159 dollars",
+    "US$5, (\u00a310)": "us 5 dollars, 10 pounds",
+}
+for typed, said in money.items():
+    check(jenny_text.pre_phonemize(typed) == said, f"money is said in words: {typed!r} -> {said!r}")
+
 alphabet = {symbol: index for index, symbol in enumerate(["_", " ", ",", ".", "h", "e", "l", "o"])}
 check(jenny_text.token_ids("helo", alphabet) == [0, 4, 0, 5, 0, 6, 0, 7, 0],
       "phonemes become her numbers with a blank between each and at both ends")
