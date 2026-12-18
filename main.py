@@ -199,6 +199,12 @@ class Assistant:
         # never touched; only what JARVIS was going to say is dropped.
         self._turn_stopped = threading.Event()
         self._in_turn = False
+
+        # While the phone's commands are being worked on, the desk's own standby and listening
+        # updates wait (the HUD shows the phone's thinking); the latest is shown when they finish.
+        self._phone_lock = threading.Lock()
+        self._phone_working = 0
+        self._after_phone = None
         # Follow-ups in a row without his name (FOLLOW_UP_TURNS).
         self._unnamed_turns = 0
 
@@ -289,6 +295,10 @@ class Assistant:
 
         if state in (IDLE, LISTENING) and self._announcing:
             self._after_announcement = state
+            return
+
+        if state in (IDLE, LISTENING) and self._phone_working:
+            self._after_phone = state
             return
 
         self._current_state = state
@@ -654,6 +664,26 @@ class Assistant:
                             decide=time.monotonic() - started)
 
     def _phone_command(self, text):
+        """_phone_work, holding the HUD on it: what the desk asked for meanwhile (standby or listening),
+        or what it was showing before, is shown once every phone command has finished."""
+        with self._phone_lock:
+            if not self._phone_working:
+                waiting = self._current_state
+                self._after_phone = waiting if waiting in (IDLE, LISTENING) else None
+            self._phone_working += 1
+
+        try:
+            return self._phone_work(text)
+        finally:
+            with self._phone_lock:
+                self._phone_working -= 1
+                done = not self._phone_working
+                after, self._after_phone = (self._after_phone, None) if done else (None, self._after_phone)
+
+            if done:
+                self._state(after or IDLE)
+
+    def _phone_work(self, text):
         """Run a command that came from the phone, and return the words.
 
         Deliberately does not go through _run_query/_run_action: those
@@ -670,8 +700,6 @@ class Assistant:
             result = handle_command(text)
         except Exception as error:
             print(f"[JARVIS] phone command error: {error}")
-            self._state(IDLE)
-
             return phrases.pick("wrong")
 
         # Calling, WhatsApp and texting can only happen on the device
@@ -687,13 +715,10 @@ class Assistant:
             )
 
             self._reply(prepared["spoken"])
-            self._state(IDLE)
 
             return prepared
 
         if not result:
-            self._state(IDLE)
-
             return phrases.pick("unknown")
 
         try:
@@ -711,7 +736,6 @@ class Assistant:
         spoken = phrases.plain(spoken)
 
         self._reply(spoken)
-        self._state(IDLE)
 
         return spoken
 
