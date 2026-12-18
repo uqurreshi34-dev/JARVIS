@@ -93,7 +93,7 @@ check(not voice.is_muted(), "JARVIS starts listening, not muted")
 voice.arm_follow_up()
 voice.set_muted(True)
 check(voice.is_muted() and not voice.is_armed(), "muting closes an open follow-up window")
-check(statuses and statuses[-1] == "standby", "and the HUD is told he is not listening")
+check(statuses == [], "muted with no listen() running (mid-turn), the HUD is left on what he is doing")
 
 voice.arm_follow_up()
 check(not voice.is_armed(), "muted, a reply cannot open a follow-up window")
@@ -136,6 +136,35 @@ check(engine.resets > resets_before, "and starts on a clean slate, not mid-sente
 voice.arm_follow_up()
 check(voice.is_armed(), "unmuted, follow-up windows open again")
 voice.disarm()
+
+# Mute pressed while he is thinking or speaking (no listen() running): the microphone mutes, but the HUD
+# keeps showing what he is doing rather than dropping to standby; the next listen() shows MUTED.
+statuses.clear()
+voice.set_muted(True)
+check(voice.is_muted() and statuses == [],
+      "muted mid-turn, the HUD keeps his thinking state (no standby from the microphone)")
+voice.set_muted(False)
+check(statuses == [], "and unmuting mid-turn leaves it alone too")
+
+voice.set_muted(True)
+engine.said = []
+listener = threading.Thread(target=run_listen, daemon=True)
+listener.start()
+time.sleep(0.3)
+# (listen() hides printing while it runs, so the checks are printed once it has returned)
+shown_waiting = statuses[-1:] == ["standby"]
+statuses.clear()
+voice.set_muted(False)
+time.sleep(0.1)
+shown_unmuted = bool(statuses) and set(statuses) == {"standby"}
+engine.said = ["jarvis what time is it"]
+for _ in range(10):
+    voice.audio_queue.put(b"\x00\x00" * 8)
+    time.sleep(0.05)
+listener.join(timeout=3)
+check(shown_waiting, "once he is waiting for you again, the HUD gets the microphone's state (MUTED)")
+check(shown_unmuted, "and unmuting while he waits shows it straight away")
+check(not listener.is_alive() and not voice._listening.is_set(), "and when listen() returns, it is no longer waiting")
 
 
 # ---- hud.Hud: the buttons ----------------------------------------------------------------------

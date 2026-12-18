@@ -207,6 +207,10 @@ _phone_active_until = 0.0
 # across a restart, so a JARVIS started again always listens.
 _muted = threading.Event()
 
+# Set while listen() is running, i.e. while JARVIS is waiting for him. Only then does the microphone
+# decide the HUD's state: mid-turn (thinking, speaking) the turn owns it.
+_listening = threading.Event()
+
 _wake_listener = None
 _status_listener = None
 _level_listener = None
@@ -569,7 +573,11 @@ def set_muted(muted):
         _muted.clear()
 
     _drain_queue()
-    _report_status(force=True)
+
+    # Muting changes the microphone, not what JARVIS is doing: while he is thinking or speaking the HUD
+    # keeps saying so (the button shows the mute), and the next listen() shows MUTED when it starts.
+    if _listening.is_set():
+        _report_status(force=True)
 
 
 def is_muted():
@@ -606,6 +614,16 @@ def user_talking():
 
 def listen():
     """Block until an addressed command is heard, then return it."""
+    _listening.set()
+
+    try:
+        return _listen()
+    finally:
+        _listening.clear()
+
+
+def _listen():
+    """listen(), while _listening is set."""
     _start_wake_model()
     engine.reset()
 
