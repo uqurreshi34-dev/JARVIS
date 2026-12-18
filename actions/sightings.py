@@ -136,6 +136,17 @@ _STARTED = time.time()   # folders older than this, with no record, were left by
 _finishing = threading.Lock()   # one finish_unfinished at a time, so no folder is finished twice
 
 
+def _write(path, text):
+    """[text] to [path], all at once: written beside it, then put in its place, so a reader (or a
+    cleaner) never meets a half-written record, and nothing is left open once it is there."""
+    partial = f"{path}.part"
+
+    with open(partial, "w", encoding="utf-8") as out:
+        out.write(text)
+
+    os.replace(partial, path)
+
+
 def _now_text(monotonic=None):
     """The PC's local time, with its offset from UTC, of [monotonic] (time.monotonic()), or now."""
     wall = time.time() - (time.monotonic() - monotonic if monotonic is not None else 0.0)
@@ -656,11 +667,9 @@ def _end(sighting):
     said_who = f"; {who}" if who else ""
 
     try:
-        with open(os.path.join(path, RECORD_FILE), "w", encoding="utf-8") as out:
-            json.dump(record, out, indent=1)
+        _write(os.path.join(path, RECORD_FILE), json.dumps(record, indent=1))
 
-        with open(os.path.join(path, "index.html"), "w", encoding="utf-8") as out:
-            out.write(_player(record))
+        _write(os.path.join(path, "index.html"), _player(record))
     except OSError as error:
         print(f"[JARVIS] sighting: could not write its record: {error}")
 
@@ -804,8 +813,7 @@ def check_unchecked(again=False):
             record["recognised_later"] = _now_text()
 
             try:
-                with open(os.path.join(path, RECORD_FILE), "w", encoding="utf-8") as out:
-                    json.dump(record, out, indent=1)
+                _write(os.path.join(path, RECORD_FILE), json.dumps(record, indent=1))
             except OSError as error:
                 print(f"[JARVIS] could not check an old sighting for you: {error}")
                 continue
@@ -1062,8 +1070,7 @@ def keep_last():
     record["kept"] = True
 
     try:
-        with open(os.path.join(path, RECORD_FILE), "w", encoding="utf-8") as out:
-            json.dump(record, out, indent=1)
+        _write(os.path.join(path, RECORD_FILE), json.dumps(record, indent=1))
     except OSError:
         return "I couldn't mark it kept, sir."
 
@@ -1186,8 +1193,7 @@ def learn_face():
     record["recognised"] = {"name": known_faces.YOU, "learned_from": True}
 
     try:
-        with open(os.path.join(path, RECORD_FILE), "w", encoding="utf-8") as out:
-            json.dump(record, out, indent=1)
+        _write(os.path.join(path, RECORD_FILE), json.dumps(record, indent=1))
     except OSError as error:
         print(f"[JARVIS] could not mark the sighting as you: {error}")
 

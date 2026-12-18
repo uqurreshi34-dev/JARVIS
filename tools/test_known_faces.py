@@ -248,7 +248,9 @@ try:
 
     def gone():
         detections.take_marks("house cam", {"objects": [], "now": []})
+        # Ended means written: its record and its page (the last thing written) are both in place.
         return wait_until(lambda: not sightings._open and all((path / sightings.RECORD_FILE).is_file()
+                                                              and (path / "index.html").is_file()
                                                               for path in base.iterdir()
                                                               if path.is_dir() and path not in earlier), 10)
 
