@@ -7,7 +7,8 @@ Nothing here loads a model: voices.Jenny does that. This module is the part that
 training exactly, kept apart so it can be tested without one:
 
     pre_phonemize   the text clean-up done before espeak, as in her training (english_cleaners2),
-                    after money is spelled out ("$2.50" -> "2 dollars and 50 cents")
+                    after money and web addresses are spelled out ("$2.50" -> "2 dollars and 50
+                    cents", "bbc.co.uk" -> "bbc dot co dot uk")
     espeak          the phonemizer settings she was trained with
     token_ids       phonemes -> her alphabet's numbers, with the blanks between them
     split           phonemes too long for one pass cut into pieces, at a pause where possible
@@ -95,9 +96,65 @@ def spell_money(text):
     return _MONEY.sub(_spell_money, str(text))
 
 
+# ---- web and email addresses ----------------------------------------------------------------------
+# espeak reads "bbc.co.uk" as one made-up word and says nothing for the dots, so an address is said the
+# way people say it: "bbc dot co dot uk", "umer at gmail dot com", "github dot com slash jarvis". An
+# address is a run of letters, digits and ._-@/ with two or more dot-separated names, the last of them
+# letters only (2+), so "3.50", "e.g." and "U.S." are left alone. Dots, slashes and dashes at the end
+# of the run are not part of it: "Visit bbc.co.uk." keeps its full stop. "http(s)://" and a closing
+# slash are not said.
+_WEB_SAID = {".": " dot ", "@": " at ", "/": " slash ", "-": " dash ", "_": " underscore "}
+_WEB_NAME = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
+_WEB_RUN = _WEB_NAME | set("_.@/")
+_WEB_SCHEMES = ("https://", "http://")
+
+
+def _web_address(run):
+    """Whether [run] (no trailing ./-_@) is a web or email address."""
+    local, at, rest = run.rpartition("@")
+    if at and (not local or "@" in local or "/" in local):
+        return False
+    host, _, path = rest.partition("/")
+    names = host.split(".")
+    if len(names) < 2 or not all(names) or not all(set(name) <= _WEB_NAME for name in names):
+        return False
+    last = names[-1]
+    if len(last) < 2 or not (last.isascii() and last.isalpha()):
+        return False
+    return not path or all(path.split("/"))
+
+
+def spell_web(text):
+    """[text] with each web or email address said in words, the way people say it."""
+    text, out, i = str(text), [], 0
+    while i < len(text):
+        if i and text[i - 1] in _WEB_RUN:  # inside a run already passed over
+            out.append(text[i])
+            i += 1
+            continue
+        start = i
+        scheme = next((s for s in _WEB_SCHEMES if text[i:i + len(s)].lower() == s), "")
+        j = i + len(scheme)
+        end = j
+        while end < len(text) and text[end] in _WEB_RUN:
+            end += 1
+        stop = end
+        while stop > j and text[stop - 1] in "./-_@":
+            stop -= 1
+        if stop > j and _web_address(text[j:stop]):
+            out.append("".join(_WEB_SAID.get(c, c) for c in text[j:stop]))
+            out.append(text[stop:end].replace("/", ""))  # a closing slash is not said
+            i = end
+        else:
+            out.append(text[start])
+            i = start + 1
+    return "".join(out)
+
+
 def pre_phonemize(text):
-    """Everything done to the text before espeak reads it, in her training's order (money first)."""
-    text = to_ascii(spell_money(text)).lower()
+    """Everything done to the text before espeak reads it, in her training's order (money and web
+    addresses first)."""
+    text = to_ascii(spell_web(spell_money(text))).lower()
 
     for pattern, replacement in _ABBREVIATIONS:
         text = pattern.sub(replacement, text)

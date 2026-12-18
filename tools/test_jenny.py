@@ -93,6 +93,17 @@ money = {
 for typed, said in money.items():
     check(jenny_text.pre_phonemize(typed) == said, f"money is said in words: {typed!r} -> {said!r}")
 
+web = {
+    "The news is on bbc.co.uk.": "the news is on bbc dot co dot uk.",
+    "Email umer@gmail.com now": "email umer at gmail dot com now",
+    "See https://github.com/a-b/c_d/.": "see github dot com slash a dash b slash c underscore d.",
+    "WWW.SkySports.com, then": "www dot skysports dot com, then",
+    "e.g. 3.5 a.m. in the U.S., v1.2.3": "e.g. 3.5 a.m. in the u.s., v1.2.3",
+    "a..b @x.com z@.com x.y": "a..b @x.com z@.com x.y",
+}
+for typed, said in web.items():
+    check(jenny_text.pre_phonemize(typed) == said, f"web addresses are said in words: {typed!r} -> {said!r}")
+
 alphabet = {symbol: index for index, symbol in enumerate(["_", " ", ",", ".", "h", "e", "l", "o"])}
 check(jenny_text.token_ids("helo", alphabet) == [0, 4, 0, 5, 0, 6, 0, 7, 0],
       "phonemes become her numbers with a blank between each and at both ends")
